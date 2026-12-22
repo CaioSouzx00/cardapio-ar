@@ -1,0 +1,34 @@
+import dotenv from "dotenv";
+import { fileURLToPath } from "node:url";
+import { serve } from "@hono/node-server";
+import { Pool } from "pg";
+import { createApp } from "./app.js";
+import { PostgresAuthRepository } from "./infrastructure/postgres-auth-repository.js";
+import { encryptionKeyFromEnv } from "./application/totp.js";
+
+dotenv.config({ path: fileURLToPath(new URL("../../../.env", import.meta.url)) });
+
+const databaseUrl = process.env.DATABASE_URL;
+const publicAppOrigin = process.env.PUBLIC_APP_ORIGIN ?? "http://localhost:5173";
+if (!databaseUrl) throw new Error("DATABASE_URL is required");
+
+const pool = new Pool({ connectionString: databaseUrl, max: 10, application_name: "cardapio-api" });
+const repository = new PostgresAuthRepository(pool);
+const app = createApp(repository, {
+  publicAppOrigin,
+  secureCookies: process.env.NODE_ENV === "production",
+  authEncryptionKey: encryptionKeyFromEnv(process.env.AUTH_ENCRYPTION_KEY),
+  trustProxy: process.env.TRUST_PROXY === "true",
+});
+
+app.get("/health/ready", async (c) => {
+  try {
+    await pool.query("SELECT 1");
+    return c.json({ status: "ok", checks: { database: "ok" } });
+  } catch {
+    return c.json({ status: "unavailable", checks: { database: "error" } }, 503);
+  }
+});
+
+const port = Number(process.env.API_PORT ?? 3000);
+serve({ fetch: app.fetch, port }, (info) => console.log(`API listening on port ${info.port}`));
