@@ -21,6 +21,8 @@ button:disabled { opacity: .65; cursor: wait; }
 .menu-item { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr); gap:1rem; align-items:center; border-bottom:1px solid #dce4dc; }
 .menu-item > div { min-width:0; overflow-wrap:anywhere; }
 .menu-item img { width:100%; aspect-ratio:1; object-fit:cover; border-radius:.7rem; background:#eef1ed; }
+.menu-cover-fallback { width:100%; aspect-ratio:4/3; border-radius:.7rem; background:#eef1ed; color:#627168; display:grid; place-content:center; justify-items:center; gap:.4rem; }
+.menu-cover-fallback span { font-size:2rem; }
 .menu-state { min-height:100svh; }
 .menu-skeleton { display:grid; gap:1rem; }
 .menu-skeleton i { display:block; height:5rem; border-radius:.7rem; background:linear-gradient(90deg,#eef1ed,#f9faf8,#eef1ed); }

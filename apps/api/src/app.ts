@@ -106,7 +106,11 @@ export function createApp(repository: AuthRepository, dependencies: Dependencies
       if (!result) return c.json({ error:"menu_unavailable" },404);
       c.header("Cache-Control","public, max-age=30, s-maxage=60, stale-while-revalidate=30");
       c.header("Vary","Accept-Encoding");
-      return c.json({ restaurantName:result.restaurantName, tableName: result.tableName, dishes: result.dishes });
+      const payload={restaurantName:result.restaurantName,tableName:result.tableName,dishes:result.dishes};
+      const etag=`"${createHash("sha256").update(result.version).update(JSON.stringify(payload)).digest("base64url")}"`;
+      c.header("ETag",etag);
+      if(c.req.header("If-None-Match")===etag)return c.body(null,304);
+      return c.json(payload);
     })
     .get("/health/live", (c) => c.json({ status: "ok" }))
     .post("/auth/login", async (c) => {
