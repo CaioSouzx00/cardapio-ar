@@ -16,6 +16,7 @@ const SESSION_IDLE_MS = 30 * 60 * 1000;
 const SESSION_ABSOLUTE_MS = 12 * 60 * 60 * 1000;
 const RATE_WINDOW_MS = 15 * 60 * 1000;
 const RATE_MAX_FAILURES = 5;
+const RATE_MAX_CLIENT_FAILURES = 30;
 const RATE_MAX_KEYS = 10_000;
 const failures = new Map<string, { count: number; resetAt: number }>();
 
@@ -27,14 +28,14 @@ function tokenDigest(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
-function isRateLimited(key: string, now: number): boolean {
+function isRateLimited(key: string, now: number, limit = RATE_MAX_FAILURES): boolean {
   for (const [candidate, entry] of failures) {
     if (entry.resetAt <= now) failures.delete(candidate);
   }
   const current = failures.get(key);
   if (!current && failures.size >= RATE_MAX_KEYS) return true;
   if (!current) return false;
-  return current.count >= RATE_MAX_FAILURES;
+  return current.count >= limit;
 }
 
 function recordFailure(key: string, now: number): void {
@@ -114,9 +115,10 @@ export function createApp(repository: AuthRepository, dependencies: Dependencies
       ? c.req.header("x-forwarded-for")?.split(",")[0]?.trim()
       : c.env?.incoming?.socket.remoteAddress;
     const clientAddress = remoteAddress || "unknown";
-    const rateKeys = [`account:${email}:${clientAddress}`, `client:${clientAddress}`];
+    const accountRateKey = `account:${email}:${clientAddress}`;
+    const clientRateKey = `client:${clientAddress}`;
     const now = Date.now();
-    if (rateKeys.some((key) => isRateLimited(key, now))) return c.json({ error: "try_again_later" }, 429, { "Retry-After": "900" });
+    if (isRateLimited(accountRateKey, now) || isRateLimited(clientRateKey, now, RATE_MAX_CLIENT_FAILURES)) return c.json({ error: "try_again_later" }, 429, { "Retry-After": "900" });
 
     const user = await repository.findUserByEmail(email);
     const valid = user ? await verifyPassword(parsed.data.password, user.passwordHash) : await verifyPassword(parsed.data.password, dummyPasswordHash());
@@ -126,7 +128,7 @@ export function createApp(repository: AuthRepository, dependencies: Dependencies
       : "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
     const totpStep = matchingTotpStep(totpSecret, parsed.data.totpCode);
     if (!user || !user.active || !valid || !hasTotpSecret || totpStep === null) {
-      for (const key of rateKeys) recordFailure(key, now);
+      recordFailure(accountRateKey, now); recordFailure(clientRateKey, now);
       console.info(JSON.stringify({ event: "auth.login_failed", reason: "invalid_credentials" }));
       return c.json({ error: "invalid_credentials" }, 401);
     }
@@ -137,11 +139,11 @@ export function createApp(repository: AuthRepository, dependencies: Dependencies
     const idleExpiresAt = new Date(createdAt.getTime() + SESSION_IDLE_MS);
     const sessionCreated = await repository.createSession({ userId: user.id, tokenHash: tokenDigest(token), expiresAt, idleExpiresAt, totpStep });
     if (!sessionCreated) {
-      for (const key of rateKeys) recordFailure(key, now);
+      recordFailure(accountRateKey, now); recordFailure(clientRateKey, now);
       console.info(JSON.stringify({ event: "auth.login_failed", reason: "invalid_credentials" }));
       return c.json({ error: "invalid_credentials" }, 401);
     }
-    for (const key of rateKeys) failures.delete(key);
+    failures.delete(accountRateKey); failures.delete(clientRateKey);
     console.info(JSON.stringify({ event: "auth.login_succeeded", userId: user.id }));
     setCookie(c, sessionCookieName, token, {
       httpOnly: true, secure: dependencies.secureCookies, sameSite: "Lax", path: "/", expires: expiresAt,
