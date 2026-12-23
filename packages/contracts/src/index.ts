@@ -26,3 +26,6 @@ export const dishListQuerySchema = z.object({ category: z.enum(dishCategories).o
 export type DishInput = z.infer<typeof dishInputSchema>;
 export type DishCategory = typeof dishCategories[number];
 export type DishDto = DishInput & { id: string; active: boolean; createdAt: string; updatedAt: string };
+
+export const tableInputSchema = z.object({ name: z.string().trim().min(1).max(80) }).strict();
+export type TableDto = { id: string; name: string; active: boolean; publicUrl: string; createdAt: string; updatedAt: string };

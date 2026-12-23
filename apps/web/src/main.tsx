@@ -4,6 +4,7 @@ import { hc } from "hono/client";
 import type { ApiType } from "@cardapio/api/client";
 import { dishCategories, dishInputSchema, loginRequestSchema } from "@cardapio/contracts";
 import type { DishCategory, DishDto } from "@cardapio/contracts";
+import QRCode from "qrcode";
 import "./style.css";
 
 const api = hc<ApiType>("/api", { fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, { ...init, credentials: "same-origin" }) });
@@ -12,12 +13,14 @@ type ViewState = "checking" | "anonymous" | "authenticated";
 const emptyDish: { name: string; description: string; priceCents: number; category: DishCategory; coverImageUrl: string | null } = { name: "", description: "", priceCents: 0, category: "prato_principal", coverImageUrl: null };
 const categoryNames: Record<(typeof dishCategories)[number], string> = { entrada: "Entrada", prato_principal: "Prato principal", sobremesa: "Sobremesa", bebida: "Bebida", acompanhamento: "Acompanhamento", outro: "Outro" };
 const money = (cents: number) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(cents / 100);
+type Table = { id:string; name:string; active:boolean; publicUrl:string; createdAt:string; updatedAt:string };
 
 function App() {
   const [view, setView] = React.useState<ViewState>("checking");
   const [user, setUser] = React.useState<User | null>(null);
   const [email, setEmail] = React.useState(""); const [password, setPassword] = React.useState(""); const [totpCode, setTotpCode] = React.useState("");
   const [dishes, setDishes] = React.useState<DishDto[]>([]); const [draft, setDraft] = React.useState(emptyDish); const [editing, setEditing] = React.useState<string | null>(null);
+  const [tables,setTables] = React.useState<Table[]>([]); const [tableName,setTableName] = React.useState(""); const [qr,setQr] = React.useState<Record<string,string>>({});
   const [error, setError] = React.useState(""); const [busy, setBusy] = React.useState(false);
 
   const loadDishes = React.useCallback(async () => {
@@ -25,20 +28,21 @@ function App() {
     if (!response.ok) throw new Error("Não foi possível carregar os pratos.");
     setDishes(await response.json());
   }, []);
+  const loadTables = React.useCallback(async () => { const r=await api.admin.tables.$get(); if(r.ok) setTables(await r.json() as Table[]); },[]);
   React.useEffect(() => {
     void api.auth.session.$get().then(async (response) => {
       if (!response.ok) throw new Error("anonymous");
       const body = await response.json() as { user: User }; setUser(body.user); setView("authenticated");
       if (window.location.pathname === "/login") window.history.replaceState(null, "", "/admin");
-      await loadDishes();
+      await Promise.all([loadDishes(),loadTables()]);
     }).catch(() => { setView("anonymous"); if (window.location.pathname.startsWith("/admin")) window.history.replaceState(null, "", "/login"); });
-  }, [loadDishes]);
+  }, [loadDishes,loadTables]);
 
   async function login(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); setError(""); const parsed = loginRequestSchema.safeParse({ email, password, totpCode });
     if (!parsed.success) { setError("Informe e-mail, senha e o código de seis dígitos do autenticador."); return; }
     setBusy(true); try { const response = await api.auth.login.$post({ json: parsed.data }); if (!response.ok) { setError(response.status === 429 ? "Muitas tentativas. Aguarde 15 minutos." : "E-mail ou senha inválidos."); return; }
-      const body = await response.json() as { user: User }; setUser(body.user); setView("authenticated"); setPassword(""); setTotpCode(""); window.history.replaceState(null, "", "/admin"); await loadDishes();
+      const body = await response.json() as { user: User }; setUser(body.user); setView("authenticated"); setPassword(""); setTotpCode(""); window.history.replaceState(null, "", "/admin"); await Promise.all([loadDishes(),loadTables()]);
     } catch { setError("Não foi possível conectar. Tente novamente."); } finally { setBusy(false); }
   }
   async function saveDish(event: React.FormEvent<HTMLFormElement>) {
@@ -55,10 +59,16 @@ function App() {
     setBusy(true); setError(""); try { const response = await api.admin.dishes[":id"].$delete({ param: { id } }); if (!response.ok) throw new Error("Não foi possível desativar o prato."); await loadDishes(); }
     catch (cause) { setError(cause instanceof Error ? cause.message : "Falha ao desativar."); } finally { setBusy(false); }
   }
+  async function addTable(event: React.FormEvent<HTMLFormElement>) { event.preventDefault(); const r=await api.admin.tables.$post({json:{name:tableName}}); if(r.ok){setTableName("");await loadTables();}else setError("Não foi possível cadastrar a mesa."); }
+  async function tableActive(id:string,active:boolean){const r=await api.admin.tables[":id"].active.$patch({param:{id},json:{active}});if(r.ok)await loadTables();else setError("Não foi possível atualizar a mesa.");}
+  async function rotate(id:string){const r=await api.admin.tables[":id"].rotate.$post({param:{id}});if(r.ok)await loadTables();else setError("Não foi possível renovar o QR.");}
+  async function makeQr(table:Table){const value=await QRCode.toDataURL(table.publicUrl,{errorCorrectionLevel:"M",margin:2,width:320});setQr({...qr,[table.id]:value});}
   async function logout() { setBusy(true); try { await api.auth.logout.$post(); setUser(null); setView("anonymous"); window.history.replaceState(null, "", "/login"); } catch { setError("Não foi possível encerrar a sessão."); } finally { setBusy(false); } }
 
   if (view === "checking") return <main><p>Verificando sessão…</p></main>;
-  if (view === "authenticated") return <main className="dashboard"><header><div><p className="eyebrow">Painel administrativo</p><h1>Pratos</h1><p>Gerencie os itens do cardápio · {user?.email}</p></div><button type="button" className="secondary" onClick={() => void logout()} disabled={busy}>Sair</button></header>
+  if (window.location.pathname.startsWith("/menu/")) return <PublicMenu token={window.location.pathname.split("/")[2] ?? ""} />;
+  if (view === "authenticated") return <main className="dashboard"><header><div><p className="eyebrow">Painel administrativo</p><h1>Pratos e mesas</h1><p>{user?.email}</p></div><button type="button" className="secondary" onClick={() => void logout()} disabled={busy}>Sair</button></header>
+    <section><h2>Mesas e QR Codes</h2><form onSubmit={e=>void addTable(e)}><label htmlFor="tableName">Nome ou número</label><input id="tableName" required maxLength={80} value={tableName} onChange={e=>setTableName(e.target.value)}/><button type="submit">Cadastrar mesa</button></form><ul className="dish-list">{tables.map(t=><li key={t.id}><div className="dish-info"><strong>{t.name}</strong><span>{t.active?"Ativa":"Desativada"}</span><a href={t.publicUrl}>{t.publicUrl}</a></div><button type="button" className="secondary" onClick={()=>void makeQr(t)}>Gerar QR</button><button type="button" className="secondary" onClick={()=>void tableActive(t.id,!t.active)}>{t.active?"Desativar":"Ativar"}</button><button type="button" className="secondary" onClick={()=>void rotate(t.id)}>Renovar URL</button>{qr[t.id]&&<><img width="180" src={qr[t.id]} alt={`QR Code da mesa ${t.name}`}/><a download={`mesa-${t.name}.png`} href={qr[t.id]}>Baixar QR</a><button type="button" onClick={()=>window.print()}>Imprimir</button></>}</li>)}</ul></section>
     {error && <p className="error" role="alert">{error}</p>}<section className="dish-layout"><form onSubmit={(event) => void saveDish(event)}><h2>{editing ? "Editar prato" : "Novo prato"}</h2>
       <label htmlFor="name">Nome</label><input id="name" required maxLength={120} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
       <label htmlFor="description">Descrição</label><textarea id="description" maxLength={2000} rows={4} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} />
@@ -75,4 +85,5 @@ function App() {
     <label htmlFor="password">Senha</label><input id="password" type="password" autoComplete="current-password" required maxLength={1024} value={password} onChange={(event) => setPassword(event.target.value)} /><label htmlFor="totpCode">Código do autenticador</label><input id="totpCode" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={totpCode} onChange={(event) => setTotpCode(event.target.value.replace(/\D/g, ""))} />
     {error && <p className="error" role="alert">{error}</p>}<button type="submit" disabled={busy}>{busy ? "Entrando…" : "Entrar"}</button></form></main>;
 }
+function PublicMenu({token}:{token:string}) { const [data,setData]=React.useState<{tableName:string;dishes:DishDto[]}|null>(null); const [failed,setFailed]=React.useState(false); React.useEffect(()=>{void fetch(`/api/public/tables/${encodeURIComponent(token)}`).then(async r=>{if(!r.ok)throw new Error();setData(await r.json() as {tableName:string;dishes:DishDto[]});}).catch(()=>setFailed(true));},[token]); if(failed)return <main><h1>Cardápio indisponível</h1><p>Este QR Code foi desativado ou não é válido. Peça ajuda à equipe.</p></main>; if(!data)return <main><p>Carregando cardápio…</p></main>; return <main><p className="eyebrow">Cardápio</p><h1>{data.tableName || "Mesa"}</h1>{data.dishes.length?data.dishes.map(d=><article key={d.id}><h2>{d.name}</h2><p>{d.description}</p><strong>{money(d.priceCents)}</strong></article>):<p>O cardápio está sendo atualizado. Chame a equipe para pedir.</p>}</main>; }
 createRoot(document.getElementById("root")!).render(<React.StrictMode><App /></React.StrictMode>);
