@@ -60,7 +60,7 @@ function App() {
     catch (cause) { setError(cause instanceof Error ? cause.message : "Falha ao desativar."); } finally { setBusy(false); }
   }
   async function addTable(event: React.FormEvent<HTMLFormElement>) { event.preventDefault(); const r=await api.admin.tables.$post({json:{name:tableName}}); if(r.ok){setTableName("");await loadTables();}else setError("Não foi possível cadastrar a mesa."); }
-  async function tableActive(id:string,active:boolean){const r=await api.admin.tables[":id"].active.$patch({param:{id},json:{active}});if(r.ok)await loadTables();else setError("Não foi possível atualizar a mesa.");}
+  async function tableActive(id:string,active:boolean){const patchTable=api.admin.tables[":id"].active.$patch as (input:{param:{id:string};json:{active:boolean}})=>Promise<Response>;const r=await patchTable({param:{id},json:{active}});if(r.ok)await loadTables();else setError("Não foi possível atualizar a mesa.");}
   async function rotate(id:string){const r=await api.admin.tables[":id"].rotate.$post({param:{id}});if(r.ok)await loadTables();else setError("Não foi possível renovar o QR.");}
   async function makeQr(table:Table){const value=await QRCode.toDataURL(table.publicUrl,{errorCorrectionLevel:"M",margin:2,width:320});setQr({...qr,[table.id]:value});}
   async function logout() { setBusy(true); try { await api.auth.logout.$post(); setUser(null); setView("anonymous"); window.history.replaceState(null, "", "/login"); } catch { setError("Não foi possível encerrar a sessão."); } finally { setBusy(false); } }
