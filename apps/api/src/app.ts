@@ -112,7 +112,7 @@ export function createApp(repository: AuthRepository, dependencies: Dependencies
     const email = parsed.data.email.toLowerCase();
     const remoteAddress = dependencies.trustProxy
       ? c.req.header("x-forwarded-for")?.split(",")[0]?.trim()
-      : c.env.incoming?.socket.remoteAddress;
+      : c.env?.incoming?.socket.remoteAddress;
     const clientAddress = remoteAddress || "unknown";
     const rateKeys = [`account:${email}:${clientAddress}`, `client:${clientAddress}`];
     const now = Date.now();
