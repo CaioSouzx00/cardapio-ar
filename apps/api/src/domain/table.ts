@@ -5,5 +5,5 @@ export interface TableRepository {
   create(restaurantId: string, name: string, token: string): Promise<DiningTable>;
   setActive(restaurantId: string, id: string, active: boolean): Promise<DiningTable | null>;
   rotateToken(restaurantId: string, id: string, token: string): Promise<DiningTable | null>;
-  resolve(token: string): Promise<{ tableName: string; dishes: DishDto[] } | null>;
+  resolve(token: string): Promise<{ restaurantName: string; tableName: string; dishes: DishDto[] } | null>;
 }
