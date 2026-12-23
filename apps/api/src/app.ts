@@ -3,8 +3,11 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
 import type { HttpBindings } from "@hono/node-server";
-import { loginRequestSchema } from "@cardapio/contracts";
+import { dishInputSchema, dishListQuerySchema, loginRequestSchema } from "@cardapio/contracts";
 import type { AuthRepository, AuthenticatedSession } from "./domain/auth.js";
+import type { DishRepository } from "./domain/dish.js";
+import { DishConflictError } from "./domain/dish.js";
+import { DishUseCases } from "./application/dishes.js";
 import { verifyPassword } from "./application/password.js";
 import { decryptTotpSecret, matchingTotpStep } from "./application/totp.js";
 
@@ -15,7 +18,7 @@ const RATE_MAX_FAILURES = 5;
 const RATE_MAX_KEYS = 10_000;
 const failures = new Map<string, { count: number; resetAt: number }>();
 
-type Dependencies = { publicAppOrigin: string; secureCookies: boolean; authEncryptionKey: Buffer; trustProxy: boolean };
+type Dependencies = { publicAppOrigin: string; publicRestaurantId?: string; secureCookies: boolean; authEncryptionKey: Buffer; trustProxy: boolean };
 type Variables = { session: AuthenticatedSession };
 type AppEnvironment = { Bindings: HttpBindings; Variables: Variables };
 
@@ -43,10 +46,11 @@ function recordFailure(key: string, now: number): void {
   else current.count += 1;
 }
 
-export function createApp(repository: AuthRepository, dependencies: Dependencies) {
+export function createApp(repository: AuthRepository, dependencies: Dependencies, dishRepository?: DishRepository) {
   const app = new Hono<AppEnvironment>();
   const sessionCookieName = dependencies.secureCookies ? "__Host-cardapio_session" : "cardapio_session";
   app.onError((error, c) => {
+    if (error instanceof DishConflictError) return c.json({ error: "dish_conflict" }, 409);
     console.error(JSON.stringify({ event: "api.request_failed", errorType: error.name }));
     return c.json({ error: "internal_error" }, 500);
   });
@@ -80,6 +84,16 @@ export function createApp(repository: AuthRepository, dependencies: Dependencies
     c.set("session", session);
     await next();
   };
+
+  const dishes = dishRepository ? new DishUseCases(dishRepository) : null;
+  const publicRoutes = app.get("/dishes", async (c) => {
+    if (!dishes) return c.json({ error: "not_found" }, 404);
+    const parsed = dishListQuerySchema.safeParse({ category: c.req.query("category") });
+    if (!parsed.success) return c.json({ error: "invalid_request" }, 400);
+    if (!dependencies.publicRestaurantId) return c.json({ error: "not_found" }, 404);
+    const result = await dishes.list(dependencies.publicRestaurantId, true, parsed.data.category);
+    return c.json(result.map(toDishDto));
+  });
 
   const routes = app
     .get("/health/live", (c) => c.json({ status: "ok" }))
@@ -138,10 +152,48 @@ export function createApp(repository: AuthRepository, dependencies: Dependencies
       return c.json({ restaurantId: session.restaurantId, user: { email: session.email } });
     });
 
-  return routes;
+  const adminRoutes = routes
+    .get("/admin/dishes", requireSession, async (c) => {
+      if (!dishes) return c.json({ error: "not_found" }, 404);
+      const parsed = dishListQuerySchema.safeParse({ category: c.req.query("category") });
+      if (!parsed.success) return c.json({ error: "invalid_request" }, 400);
+      const result = await dishes.list(c.get("session").restaurantId, false, parsed.data.category);
+      return c.json(result.map(toDishDto));
+    })
+    .get("/admin/dishes/:id", requireSession, async (c) => {
+      if (!dishes) return c.json({ error: "not_found" }, 404);
+      const dish = await dishes.get(c.get("session").restaurantId, c.req.param("id"));
+      return dish ? c.json(toDishDto(dish)) : c.json({ error: "not_found" }, 404);
+    })
+    .post("/admin/dishes", requireSession, async (c) => {
+      if (!dishes) return c.json({ error: "not_found" }, 404);
+      const parsed = dishInputSchema.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) return c.json({ error: "invalid_request", fields: parsed.error.flatten().fieldErrors }, 400);
+      const dish = await dishes.create(c.get("session").restaurantId, parsed.data);
+      return c.json(toDishDto(dish), 201);
+    })
+    .put("/admin/dishes/:id", requireSession, async (c) => {
+      if (!dishes) return c.json({ error: "not_found" }, 404);
+      const parsed = dishInputSchema.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) return c.json({ error: "invalid_request", fields: parsed.error.flatten().fieldErrors }, 400);
+      const dish = await dishes.update(c.get("session").restaurantId, c.req.param("id"), parsed.data);
+      return dish ? c.json(toDishDto(dish)) : c.json({ error: "not_found" }, 404);
+    })
+    .delete("/admin/dishes/:id", requireSession, async (c) => {
+      if (!dishes) return c.json({ error: "not_found" }, 404);
+      const result = await dishes.deactivate(c.get("session").restaurantId, c.req.param("id"));
+      return result === "not_found" ? c.json({ error: "not_found" }, 404) : c.body(null, 204);
+    });
+
+  void publicRoutes;
+  return adminRoutes;
 }
 
 export type ApiType = ReturnType<typeof createApp>;
+
+function toDishDto(dish: import("./domain/dish.js").Dish) {
+  return { id: dish.id, name: dish.name, description: dish.description, priceCents: dish.priceCents, category: dish.category, coverImageUrl: dish.coverImageUrl, active: dish.active, createdAt: dish.createdAt.toISOString(), updatedAt: dish.updatedAt.toISOString() };
+}
 
 function dummyPasswordHash(): string {
   // Valid-format fixed dummy hash ensures unknown users still pay scrypt verification cost.

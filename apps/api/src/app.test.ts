@@ -77,7 +77,7 @@ describe("admin authentication", () => {
     assert.match(setCookie, /HttpOnly/i);
     assert.match(setCookie, /Secure/i);
     assert.match(setCookie, /SameSite=Lax/i);
-    const cookiePair = setCookie.split(";")[0];
+    const cookiePair = setCookie.split(";")[0]!;
 
     const admin = await app.request("/admin/me", { headers: { Cookie: cookiePair } });
     assert.equal(admin.status, 200);
@@ -122,7 +122,7 @@ describe("admin authentication", () => {
     const secureRepo = new FakeRepository();
     const secureApp = appFor(secureRepo);
     const login = await secureApp.request("/auth/login", { method: "POST", headers: { Origin: ORIGIN, "Content-Type": "application/json" }, body: loginBody("owner@example.test", "correct horse battery staple") });
-    const cookiePair = (login.headers.get("set-cookie") ?? "").split(";")[0];
+    const cookiePair = (login.headers.get("set-cookie") ?? "").split(";")[0]!;
     secureRepo.expired = true;
     const expired = await secureApp.request("/auth/session", { headers: { Cookie: cookiePair } });
     assert.equal(expired.status, 401);
@@ -134,7 +134,7 @@ describe("admin authentication", () => {
       const repository = new FakeRepository();
       const app = appFor(repository);
       const login = await app.request("/auth/login", { method: "POST", headers: { Origin: ORIGIN, "Content-Type": "application/json" }, body: loginBody("owner@example.test", "correct horse battery staple") });
-      const cookiePair = (login.headers.get("set-cookie") ?? "").split(";")[0];
+      const cookiePair = (login.headers.get("set-cookie") ?? "").split(";")[0]!;
       if (repository.session) repository.session[expiry] = new Date(Date.now() - 1);
       const response = await app.request("/admin/me", { headers: { Cookie: cookiePair } });
       assert.equal(response.status, 401);

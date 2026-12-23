@@ -4,6 +4,7 @@ import { serve } from "@hono/node-server";
 import { Pool } from "pg";
 import { createApp } from "./app.js";
 import { PostgresAuthRepository } from "./infrastructure/postgres-auth-repository.js";
+import { PostgresDishRepository } from "./infrastructure/postgres-dish-repository.js";
 import { encryptionKeyFromEnv } from "./application/totp.js";
 
 dotenv.config({ path: fileURLToPath(new URL("../../../.env", import.meta.url)) });
@@ -14,12 +15,16 @@ if (!databaseUrl) throw new Error("DATABASE_URL is required");
 
 const pool = new Pool({ connectionString: databaseUrl, max: 10, application_name: "cardapio-api" });
 const repository = new PostgresAuthRepository(pool);
+const dishRepository = new PostgresDishRepository(pool);
+const publicRestaurantId = process.env.PILOT_RESTAURANT_ID;
+if (!publicRestaurantId) throw new Error("PILOT_RESTAURANT_ID is required");
 const app = createApp(repository, {
   publicAppOrigin,
+  publicRestaurantId,
   secureCookies: process.env.NODE_ENV === "production",
   authEncryptionKey: encryptionKeyFromEnv(process.env.AUTH_ENCRYPTION_KEY),
   trustProxy: process.env.TRUST_PROXY === "true",
-});
+}, dishRepository);
 
 app.get("/health/ready", async (c) => {
   try {
