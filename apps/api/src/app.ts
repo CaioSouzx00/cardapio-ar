@@ -10,6 +10,7 @@ import { DishConflictError } from "./domain/dish.js";
 import { DishUseCases } from "./application/dishes.js";
 import { verifyPassword } from "./application/password.js";
 import { decryptTotpSecret, matchingTotpStep } from "./application/totp.js";
+import type { TableRepository } from "./domain/table.js";
 
 const SESSION_IDLE_MS = 30 * 60 * 1000;
 const SESSION_ABSOLUTE_MS = 12 * 60 * 60 * 1000;
@@ -46,7 +47,7 @@ function recordFailure(key: string, now: number): void {
   else current.count += 1;
 }
 
-export function createApp(repository: AuthRepository, dependencies: Dependencies, dishRepository?: DishRepository) {
+export function createApp(repository: AuthRepository, dependencies: Dependencies, dishRepository?: DishRepository, tableRepository?: TableRepository) {
   const app = new Hono<AppEnvironment>();
   const sessionCookieName = dependencies.secureCookies ? "__Host-cardapio_session" : "cardapio_session";
   app.onError((error, c) => {
@@ -86,6 +87,8 @@ export function createApp(repository: AuthRepository, dependencies: Dependencies
   };
 
   const dishes = dishRepository ? new DishUseCases(dishRepository) : null;
+  const publicBase = dependencies.publicAppOrigin.replace(/\/$/, "");
+  const publicTableDto = (t: import("./domain/table.js").DiningTable) => ({ id:t.id,name:t.name,active:t.active,publicUrl:`${publicBase}/menu/${t.token}`,createdAt:t.createdAt.toISOString(),updatedAt:t.updatedAt.toISOString() });
   const publicRoutes = app.get("/dishes", async (c) => {
     if (!dishes) return c.json({ error: "not_found" }, 404);
     const parsed = dishListQuerySchema.safeParse({ category: c.req.query("category") });
@@ -96,6 +99,12 @@ export function createApp(repository: AuthRepository, dependencies: Dependencies
   });
 
   const routes = app
+    .get("/public/tables/:token", async (c) => {
+      if (!tableRepository || !/^[A-Za-z0-9_-]{43}$/.test(c.req.param("token"))) return c.json({ error:"menu_unavailable" },404);
+      const result = await tableRepository.resolve(c.req.param("token"));
+      if (!result) return c.json({ error:"menu_unavailable" },404);
+      return c.json({ tableName: result.tableName, dishes: result.dishes });
+    })
     .get("/health/live", (c) => c.json({ status: "ok" }))
     .post("/auth/login", async (c) => {
     const parsed = loginRequestSchema.safeParse(await c.req.json().catch(() => null));
@@ -153,6 +162,25 @@ export function createApp(repository: AuthRepository, dependencies: Dependencies
     });
 
   const adminRoutes = routes
+    .get("/admin/tables", requireSession, async c => tableRepository ? c.json((await tableRepository.list(c.get("session").restaurantId)).map(publicTableDto)) : c.json({error:"not_found"},404))
+    .post("/admin/tables", requireSession, async c => {
+      const parsed = (await import("@cardapio/contracts")).tableInputSchema.safeParse(await c.req.json().catch(()=>null));
+      if (!parsed.success) return c.json({error:"invalid_request"},400);
+      if (!tableRepository) return c.json({error:"not_found"},404);
+      const table = await tableRepository.create(c.get("session").restaurantId, parsed.data.name.normalize("NFC").trim(), randomBytes(32).toString("base64url"));
+      return c.json(publicTableDto(table),201);
+    })
+    .patch("/admin/tables/:id/active", requireSession, async c => {
+      const body = await c.req.json().catch(()=>null) as unknown; if (!body || typeof body !== "object" || !("active" in body) || typeof body.active !== "boolean") return c.json({error:"invalid_request"},400);
+      if (!tableRepository) return c.json({error:"not_found"},404);
+      const table = await tableRepository.setActive(c.get("session").restaurantId,c.req.param("id"),(body as {active:boolean}).active);
+      return table ? c.json(publicTableDto(table)) : c.json({error:"not_found"},404);
+    })
+    .post("/admin/tables/:id/rotate", requireSession, async c => {
+      if (!tableRepository) return c.json({error:"not_found"},404);
+      const table = await tableRepository.rotateToken(c.get("session").restaurantId,c.req.param("id"),randomBytes(32).toString("base64url"));
+      return table ? c.json(publicTableDto(table)) : c.json({error:"not_found"},404);
+    })
     .get("/admin/dishes", requireSession, async (c) => {
       if (!dishes) return c.json({ error: "not_found" }, 404);
       const parsed = dishListQuerySchema.safeParse({ category: c.req.query("category") });
