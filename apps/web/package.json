@@ -13,11 +13,13 @@
     "@cardapio/api": "workspace:*",
     "@cardapio/contracts": "workspace:*",
     "hono": "^4.7.11",
+    "qrcode": "^1.5.4",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.7",
     "@vitejs/plugin-react": "^4.7.0",

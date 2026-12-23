@@ -12,3 +12,11 @@ input:focus-visible, button:focus-visible { outline: 3px solid #74aa80; outline-
 button { margin-top: .8rem; padding: .85rem 1rem; border: 0; border-radius: .55rem; color: white; background: #245b38; font: inherit; font-weight: 700; cursor: pointer; }
 button:disabled { opacity: .65; cursor: wait; }
 .error { color: #a12222; }
+.menu-page { width:min(100%, 680px); min-height:100vh; margin:0 auto; padding:clamp(1rem,5vw,2rem); border:0; border-radius:0; box-shadow:none; overflow-wrap:anywhere; }
+.menu-page h1 { font-size:clamp(1.8rem,8vw,3rem); }
+.menu-page article { padding:1rem 0; border-bottom:1px solid #dce4dc; }
+.menu-page article h2 { font-size:1.2rem; }
+.menu-page article p { color:#56645a; }
+.preview-note { background:#fff4d1; padding:.7rem; border-radius:.5rem; }
+.draft-dish { border-left:4px solid #d49616; padding-left:1rem!important; }
+@media (max-width:480px) { body { display:block; } .menu-page { width:100%; padding:1rem; } }

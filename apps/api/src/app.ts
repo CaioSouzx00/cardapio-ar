@@ -162,6 +162,11 @@ export function createApp(repository: AuthRepository, dependencies: Dependencies
     });
 
   const adminRoutes = routes
+    .get("/admin/preview-menu", requireSession, async c => {
+      if (!dishes) return c.json({error:"not_found"},404);
+      const previewDishes = await dishes.list(c.get("session").restaurantId,false);
+      return c.json({ tableName:"Prévia do cardápio", dishes:previewDishes.map(toDishDto) },200,{"Cache-Control":"private, no-store"});
+    })
     .get("/admin/tables", requireSession, async c => tableRepository ? c.json((await tableRepository.list(c.get("session").restaurantId)).map(publicTableDto)) : c.json({error:"not_found"},404))
     .post("/admin/tables", requireSession, async c => {
       const parsed = (await import("@cardapio/contracts")).tableInputSchema.safeParse(await c.req.json().catch(()=>null));
