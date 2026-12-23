@@ -104,7 +104,9 @@ export function createApp(repository: AuthRepository, dependencies: Dependencies
       if (!tableRepository || !/^[A-Za-z0-9_-]{43}$/.test(c.req.param("token"))) return c.json({ error:"menu_unavailable" },404);
       const result = await tableRepository.resolve(c.req.param("token"));
       if (!result) return c.json({ error:"menu_unavailable" },404);
-      return c.json({ tableName: result.tableName, dishes: result.dishes });
+      c.header("Cache-Control","public, max-age=30, s-maxage=60, stale-while-revalidate=30");
+      c.header("Vary","Accept-Encoding");
+      return c.json({ restaurantName:result.restaurantName, tableName: result.tableName, dishes: result.dishes });
     })
     .get("/health/live", (c) => c.json({ status: "ok" }))
     .post("/auth/login", async (c) => {

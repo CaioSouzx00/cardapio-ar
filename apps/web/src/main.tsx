@@ -30,6 +30,7 @@ function App() {
   }, []);
   const loadTables = React.useCallback(async () => { const r=await api.admin.tables.$get(); if(r.ok) setTables(await r.json() as Table[]); },[]);
   React.useEffect(() => {
+    if (window.location.pathname.startsWith("/menu/")) return;
     void api.auth.session.$get().then(async (response) => {
       if (!response.ok) throw new Error("anonymous");
       const body = await response.json() as { user: User }; setUser(body.user); setView("authenticated");
@@ -85,5 +86,14 @@ function App() {
     <label htmlFor="password">Senha</label><input id="password" type="password" autoComplete="current-password" required maxLength={1024} value={password} onChange={(event) => setPassword(event.target.value)} /><label htmlFor="totpCode">C√≥digo do autenticador</label><input id="totpCode" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={totpCode} onChange={(event) => setTotpCode(event.target.value.replace(/\D/g, ""))} />
     {error && <p className="error" role="alert">{error}</p>}<button type="submit" disabled={busy}>{busy ? "Entrando‚Ä¶" : "Entrar"}</button></form></main>;
 }
-function PublicMenu({token}:{token:string}) { const [data,setData]=React.useState<{tableName:string;dishes:DishDto[]}|null>(null); const [failed,setFailed]=React.useState(false); React.useEffect(()=>{void fetch(`/api/public/tables/${encodeURIComponent(token)}`).then(async r=>{if(!r.ok)throw new Error();setData(await r.json() as {tableName:string;dishes:DishDto[]});}).catch(()=>setFailed(true));},[token]); if(failed)return <main><h1>Card√°pio indispon√≠vel</h1><p>Este QR Code foi desativado ou n√£o √© v√°lido. Pe√ßa ajuda √† equipe.</p></main>; if(!data)return <main><p>Carregando card√°pio‚Ä¶</p></main>; return <main><p className="eyebrow">Card√°pio</p><h1>{data.tableName || "Mesa"}</h1>{data.dishes.length?data.dishes.map(d=><article key={d.id}><h2>{d.name}</h2><p>{d.description}</p><strong>{money(d.priceCents)}</strong></article>):<p>O card√°pio est√° sendo atualizado. Chame a equipe para pedir.</p>}</main>; }
-createRoot(document.getElementById("root")!).render(<React.StrictMode><App /></React.StrictMode>);
+function PublicMenu({token}:{token:string}) {
+  const [data,setData]=React.useState<{restaurantName:string;tableName:string;dishes:DishDto[]}|null>(null);
+  const [failed,setFailed]=React.useState(false);
+  React.useEffect(()=>{const controller=new AbortController();const timeout=window.setTimeout(()=>controller.abort(),8000);void fetch(`/api/public/tables/${encodeURIComponent(token)}`,{signal:controller.signal,credentials:"omit"}).then(async response=>{if(!response.ok)throw new Error("menu_unavailable");setData(await response.json() as {restaurantName:string;tableName:string;dishes:DishDto[]});}).catch(()=>setFailed(true)).finally(()=>window.clearTimeout(timeout));return()=>{controller.abort();window.clearTimeout(timeout);};},[token]);
+  if(failed)return <main className="menu-page menu-state"><p className="eyebrow">Card·pio</p><h1>N„o foi possÌvel abrir este card·pio</h1><p>Confira sua conex„o ou peÁa ‡ equipe um QR Code atualizado.</p><button type="button" onClick={()=>window.location.reload()}>Tentar novamente</button></main>;
+  if(!data)return <main className="menu-page menu-state" aria-live="polite" aria-busy="true"><p className="eyebrow">Card·pio</p><h1>Carregando menuÖ</h1><div className="menu-skeleton" aria-hidden="true"><i/><i/><i/></div></main>;
+  const categories=[...new Set(data.dishes.map(d=>d.category))];
+  return <main className="menu-page"><header className="menu-header"><p className="eyebrow">{data.restaurantName}</p><h1>{data.restaurantName}</h1>{data.tableName&&<p>Mesa {data.tableName}</p>}</header>
+    {data.dishes.length===0?<section className="menu-empty"><h2>Card·pio em atualizaÁ„o</h2><p>Chame a equipe para conhecer as opÁıes de hoje.</p></section>:<><nav className="category-nav" aria-label="Categorias">{categories.map(category=><a key={category} href={`#category-${category}`}>{categoryNames[category]}</a>)}</nav>{categories.map(category=><section className="menu-category" id={`category-${category}`} key={category}><h2>{categoryNames[category]}</h2>{data.dishes.filter(d=>d.category===category).map(d=><article className="menu-item" key={d.id}>{d.coverImageUrl&&<img src={d.coverImageUrl} alt={d.name} loading="lazy" decoding="async"/>}<div><h3>{d.name}</h3>{d.description&&<p>{d.description}</p>}<strong>{money(d.priceCents)}</strong></div></article>)}</section>)}</>}
+  </main>;
+}createRoot(document.getElementById("root")!).render(<React.StrictMode><App /></React.StrictMode>);
