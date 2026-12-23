@@ -1,5 +1,5 @@
 import type { Pool } from "pg";
-import type { DishCategory, PublicDishDto } from "@cardapio/contracts";
+import type { DishCategory } from "@cardapio/contracts";
 import type { DiningTable, TableRepository } from "../domain/table.js";
 type Row = { id: string; restaurant_id: string; name: string; public_token: string; active: boolean; created_at: Date; updated_at: Date };
 const cols = "id, restaurant_id, name, public_token, active, created_at, updated_at";
