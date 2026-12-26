@@ -1,9 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CAPTURE_REQUIRED_SLOTS } from "@cardapio/contracts";
-import { CaptureApiError } from "./capture-client";
-import { DishCaptureFlow } from "./DishCaptureFlow";
-import type { LocalDraftPhoto } from "./draft-storage";
+import { CaptureApiError } from "../services/capture-client";
+import { DishCaptureFlow } from "../DishCaptureFlow";
+import type { LocalDraftPhoto } from "../services/draft-storage";
 import {
   createFakeCaptureApi,
   makeDraftPhoto,

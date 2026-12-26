@@ -4,11 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { CAPTURE_REQUIRED_SLOTS, evaluateCaptureProtocol } from "@cardapio/contracts";
-import { createApp } from "./app.js";
-import { sanitizeAndInspectCaptureImage } from "./application/image-sanitizer.js";
-import { hashPassword } from "./application/password.js";
-import { CaptureDomainError } from "./domain/capture.js";
-import { LocalPhotoStorage } from "./infrastructure/local-photo-storage.js";
+import { createApp } from "../app.js";
+import { sanitizeAndInspectCaptureImage } from "../application/image-sanitizer.js";
+import { hashPassword } from "../application/password.js";
+import { CaptureDomainError } from "../domain/capture.js";
+import { LocalPhotoStorage } from "../infrastructure/local-photo-storage.js";
 import {
   DISH_A,
   DISH_B,
@@ -22,7 +22,7 @@ import {
   TEST_ORIGIN,
   TEST_PASSWORD,
   uploadSlotRequest,
-} from "./test-helpers/capture-fixtures.js";
+} from "./helpers/capture-fixtures.js";
 
 let testPasswordHash = "";
 let tempStorageDir = "";

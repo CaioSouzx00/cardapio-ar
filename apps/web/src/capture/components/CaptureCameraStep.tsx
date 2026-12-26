@@ -10,11 +10,11 @@ import {
   captureFrameFromCamera,
   processFallbackImageFile,
   type CapturedFrameResult,
-} from "./camera-utils";
+} from "../services/camera-utils";
 import { CaptureOverlay } from "./CaptureOverlay";
-import { describeSlot, nextPendingSlotKey } from "./capture-helpers";
-import type { LocalDraftPhoto } from "./draft-storage";
-import { useRearCamera } from "./useRearCamera";
+import { describeSlot, nextPendingSlotKey } from "../services/capture-helpers";
+import type { LocalDraftPhoto } from "../services/draft-storage";
+import { useRearCamera } from "../hooks/useRearCamera";
 
 type CaptureCameraStepProps = {
   photos: Record<string, LocalDraftPhoto>;

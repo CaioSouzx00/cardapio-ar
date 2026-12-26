@@ -1,87 +1,190 @@
 # Cardápio AR
 
-Fundação técnica do monorepo para a Sprint 1. Este repositório prepara o ambiente executável; não implementa o MVP.
+Monorepo em TypeScript para cardápio digital de restaurantes com preparação para visualização 3D/AR. No estágio atual de piloto single-tenant, o projeto já implementa autenticação administrativa com MFA (TOTP), CRUD de pratos, gerenciamento de mesas e QR Codes, cardápio público e fluxo guiado de captura de fotos 3D com sanitização de metadados.
+
+## Funcionalidades atuais
+
+- **Autenticação administrativa (`apps/api` + `apps/web`)**: login por e-mail, senha (`scrypt`) e TOTP de 6 dígitos (RFC 6238), sessões opacas com hash SHA-256 no PostgreSQL, cookie `HttpOnly` (`SameSite=Lax`, prefixo `__Host-` e `Secure` em produção), validação de `Origin` contra CSRF e rate limiting por conta/IP.
+- **Gestão de pratos (`/admin`)**: criação, listagem, edição e desativação lógica de pratos com categoria, preço em centavos, descrição e imagem de capa.
+- **Mesas e QR Codes (`/admin`)**: cadastro de mesas, ativação/desativação, geração de QR Code para download/impressão e rotação do token público.
+- **Cardápio público (`/menu/:token` e `GET /dishes`)**: exibição rápida de pratos ativos agrupados por categoria, com cache HTTP/ETag em `GET /public/tables/:token`.
+- **Captura guiada de fotos 3D (`/admin/dishes/:id/capture`)**: fluxo mobile-first com checklist de preparo, câmera traseira guiada (`getUserMedia` + fallback de upload), rascunho local em `IndexedDB`, validação do protocolo `v1` no cliente e no servidor, remoção de metadados EXIF/GPS/XMP/COM e gravação fora de diretórios públicos.
+- **Worker 3D (`apps/worker`)**: reservado para a Sprint 3 (nenhum pipeline implementado ainda).
+
+## Estrutura do repositório
+
+```text
+.
+├── .github/workflows/ci.yml      # Pipeline de CI (lint, typecheck, test, build)
+├── apps/
+│   ├── api/                      # API Hono + PostgreSQL (pg)
+│   │   ├── migrations/           # Migrations SQL numeradas (001 a 005)
+│   │   ├── scripts/              # Bootstrap inicial do administrador (bootstrap-admin.ts)
+│   │   └── src/
+│   │       ├── domain/           # Entidades, erros e interfaces de repositório
+│   │       ├── application/      # Casos de uso, senha, TOTP e sanitizadores de imagem
+│   │       ├── infrastructure/   # Repositórios PostgreSQL e storage local de fotos
+│   │       ├── presentation/     # Rotas HTTP Hono, mappers e guards de segurança
+│   │       └── __tests__/        # Testes automatizados e fixtures
+│   ├── web/                      # SPA React 19 + Vite 6 + Hono RPC client
+│   │   └── src/
+│   │       ├── admin/            # Login, gestão de pratos e mesas/QR
+│   │       ├── public/           # Cardápio público acessível por QR Code
+│   │       └── capture/          # Fluxo guiado 3D (components, hooks, services, __tests__)
+│   └── worker/                   # Reservado para Sprint 3
+├── docs/adr/                     # Architecture Decision Records (ADRs 0001–0003)
+├── infra/docker/                 # Docker Compose com PostgreSQL 17 local
+├── packages/contracts/           # Schemas Zod, DTOs e regras do protocolo v1 (@cardapio/contracts)
+├── .env.example                  # Modelo de variáveis de ambiente locais
+├── eslint.config.mjs             # Configuração ESLint flat (typescript-eslint)
+├── GEMINI.md                     # Regras de engenharia e arquitetura do repositório
+├── package.json                  # Scripts raiz e versão pinada do pnpm
+├── pnpm-workspace.yaml           # Definição dos workspaces (apps/* e packages/*)
+└── tsconfig.base.json            # Configuração strict compartilhada do TypeScript
+```
 
 ## Requisitos
 
-- Node.js 22 LTS
-- Corepack habilitado (fornece pnpm 10.12.4 via `packageManager`)
-- Docker com Docker Compose
+- **Node.js 22 LTS** (`.nvmrc` define `22`; `engines` exige `>=22 <23`)
+- **Corepack habilitado** (fornece `pnpm@10.12.4`, definido em `packageManager`)
+- **Docker** com **Docker Compose** (para o PostgreSQL 17 local)
 
 ## Configuração local
+
+### 1. Instalar dependências
 
 ```sh
 corepack enable
 pnpm install --frozen-lockfile
 ```
 
-Copie `.env.example` para `.env` se quiser personalizar as variáveis. O Compose lê `.env` automaticamente. Os valores padrão servem apenas para desenvolvimento local.
+### 2. Configurar variáveis de ambiente
+
+Copie `.env.example` para `.env` (o `.env` é ignorado pelo Git e lido pela API e pelo Docker Compose):
+
+```sh
+cp .env.example .env
+```
+
+Em PowerShell:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Antes de iniciar a API ou executar o bootstrap, gere e preencha no `.env`:
+
+- `AUTH_ENCRYPTION_KEY`: chave aleatória de 32 bytes em Base64 para cifrar segredos TOTP (`AES-256-GCM`).
+  ```sh
+  node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+  ```
+- Apenas para o bootstrap inicial do admin (`BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD`, `BOOTSTRAP_ADMIN_TOTP_SECRET`): gere um segredo TOTP aleatório em Base32 com ao menos 160 bits (20 bytes) e cadastre o mesmo segredo no aplicativo autenticador do responsável.
+
+> [!IMPORTANT]
+> Nunca reutilize chaves ou senhas de desenvolvimento em produção. Após executar o `bootstrap:admin`, remova `BOOTSTRAP_ADMIN_PASSWORD` e `BOOTSTRAP_ADMIN_TOTP_SECRET` do `.env`.
+
+### 3. Subir o PostgreSQL e aplicar as migrations
 
 ```sh
 docker compose -f infra/docker/docker-compose.yml up -d
 ```
 
-Antes de iniciar a API, configure em `.env` (ignorado pelo Git) `AUTH_ENCRYPTION_KEY`, `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` e `BOOTSTRAP_ADMIN_TOTP_SECRET`. Gere a chave de cifragem com um gerenciador de segredos ou `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`. Gere 20 bytes aleatórios para o segredo TOTP e codifique-os em Base32 usando um autenticador confiável; cadastre o mesmo segredo no aplicativo autenticador do responsável. Nunca use valores gerados por este exemplo em produção.
+Aplique **todas as 5 migrations** na ordem (`001` a `005`):
+
+**Linux / macOS (com `psql` local e `.env` carregado):**
 
 ```sh
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/migrations/001_admin_auth.sql
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/migrations/002_admin_totp_mfa.sql
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/migrations/003_dishes.sql
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/migrations/004_tables.sql
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/migrations/005_dish_captures.sql
+for f in apps/api/migrations/*.sql; do
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
+done
+```
+
+**Windows PowerShell (usando o `psql` dentro do container Docker, sem precisar instalar `psql` local):**
+
+```powershell
+Get-ChildItem apps/api/migrations/*.sql | Sort-Object Name | ForEach-Object {
+  Get-Content -Raw $_.FullName | docker compose -f infra/docker/docker-compose.yml exec -T postgres psql -U cardapio -d cardapio -v ON_ERROR_STOP=1
+}
+```
+
+### 4. Provisionar o usuário administrador inicial
+
+```sh
 pnpm --filter @cardapio/api bootstrap:admin
-pnpm typecheck
-pnpm test
-pnpm build
+```
+
+Regras do bootstrap ([`apps/api/scripts/bootstrap-admin.ts`](apps/api/scripts/bootstrap-admin.ts)):
+
+- A senha inicial precisa ter entre 15 e 1024 caracteres e não pode conter termos do restaurante/e-mail.
+- O script consulta a API Have I Been Pwned por *k-anonymity* (envia apenas os 5 primeiros caracteres do SHA-1, nunca a senha completa), portanto requer acesso à internet durante o bootstrap.
+- O usuário é vinculado explicitamente ao `PILOT_RESTAURANT_ID` configurado no servidor; o cliente nunca escolhe `restaurantId`.
+
+### 5. Executar em desenvolvimento
+
+```sh
 pnpm dev
 ```
 
-A interface Vite fica em http://localhost:5173 e a API em http://localhost:3000. Verifique a API com `curl http://localhost:3000/health/live`; ela retorna `{"status":"ok"}`. `GET /health/ready` consulta o PostgreSQL e retorna HTTP 503 se o banco estiver indisponível.
+- **Web (Vite)**: `http://localhost:5173` (encaminha `/api/*` para a API removendo o prefixo `/api`)
+- **API (Hono)**: `http://localhost:3000`
+- **Liveness**: `GET http://localhost:3000/health/live` → `{"status":"ok"}`
+- **Readiness**: `GET http://localhost:3000/health/ready` → consulta o PostgreSQL e retorna HTTP `503` se indisponível
 
-## Captura guiada de fotos 3D (piloto)
-
-- As fotos enviadas passam por validação de assinatura binária (JPEG, PNG, WebP), leitura real de dimensões (mínimo 720×1280 px, independente de orientação), remoção de metadados EXIF/GPS no servidor e armazenamento local em `CAPTURE_STORAGE_DIR` (padrão `apps/api/storage/captures`).
-- O protocolo padrão (`v1`) exige no mínimo **20 fotos** distribuídas em três voltas (`12` na volta baixa ~40°, `6` na volta elevada ~65° e `2` no topo ~90°, máximo de `36`). Conjuntos incompletos são bloqueados tanto na interface quanto em `POST /admin/dishes/:id/captures/:captureId/submit`.
-- Para testar câmera ao vivo (`getUserMedia`) em **iPhone (Safari)** e **Android (Chrome)** reais na rede local, sirva a aplicação Web em contexto seguro **HTTPS** (túnel TLS ou proxy reverso HTTPS apontando para o Vite com `/api` encaminhado para a API), pois navegadores móveis bloqueiam `getUserMedia` em endereços `http://` não-`localhost`.
-
-Confira o PostgreSQL com:
+Para acompanhar ou encerrar o PostgreSQL preservando o volume `postgres_data`:
 
 ```sh
 docker compose -f infra/docker/docker-compose.yml ps
+docker compose -f infra/docker/docker-compose.yml down
 ```
 
-O volume `postgres_data` mantém os dados entre reinicializações. Para encerrar sem remover os dados, use `docker compose -f infra/docker/docker-compose.yml down`.
+## Variáveis de ambiente
 
-## Scripts
+| Variável | Obrigatória | Padrão em `.env.example` | Descrição |
+| --- | --- | --- | --- |
+| `NODE_ENV` | Não | `development` | Em `production`, ativa cookies `__Host-` + `Secure` |
+| `API_PORT` | Não | `3000` | Porta HTTP da API Node.js |
+| `DATABASE_URL` | Sim | `postgresql://cardapio:cardapio@localhost:5432/cardapio` | String de conexão PostgreSQL |
+| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | Docker | `cardapio` | Credenciais iniciais do container Postgres |
+| `PUBLIC_APP_ORIGIN` | Recomendada | `http://localhost:5173` | Origem permitida para mutações (`Origin`) e geração de URLs de QR Code |
+| `AUTH_ENCRYPTION_KEY` | Sim | *(vazia)* | Chave Base64 de 32 bytes para cifrar segredos TOTP |
+| `TRUST_PROXY` | Não | `false` | Ative `true` apenas atrás de proxy confiável que sobrescreva `X-Forwarded-For` |
+| `PILOT_RESTAURANT_ID` | Sim | `00000000-0000-4000-8000-000000000001` | UUID do restaurante do piloto |
+| `PILOT_RESTAURANT_NAME` | No bootstrap | `Restaurante Piloto` | Nome do restaurante gravado pelo `bootstrap:admin` |
+| `CAPTURE_STORAGE_DIR` | Não | `./apps/api/storage/captures` | Diretório local (fora de rotas públicas) para fotos sanitizadas |
+| `BOOTSTRAP_ADMIN_EMAIL` | No bootstrap | *(não versionada)* | E-mail do administrador inicial |
+| `BOOTSTRAP_ADMIN_PASSWORD` | No bootstrap | *(não versionada)* | Senha inicial (>= 15 caracteres); remover após o bootstrap |
+| `BOOTSTRAP_ADMIN_TOTP_SECRET` | No bootstrap | *(não versionada)* | Segredo TOTP Base32 (>= 160 bits); remover após o bootstrap |
 
-- `pnpm dev`: inicia Web e API em paralelo
-- `pnpm build`: compila os workspaces
-- `pnpm typecheck`: verifica os tipos strict
-- `pnpm lint`: executa ESLint nos fontes TypeScript
-- `pnpm test`: executa os testes automatizados dos workspaces
+## Segurança e autenticação administrativa
 
-O workflow do GitHub Actions instala com lockfile congelado e executa lint, typecheck, testes e build em pushes para `main` e pull requests.
+- Senhas armazenadas somente com `scrypt` (`N=32768`, `r=8`, `p=1`, salt de 128 bits).
+- TOTP de 6 dígitos (janela de 30 s, tolerância de ±1 intervalo, uso único por intervalo) com segredo cifrado via AES-256-GCM.
+- Sessão única ativa por usuário (novo login revoga a anterior), validade absoluta de 12 h e expiração por inatividade de 30 min, com hash SHA-256 do token salvo no PostgreSQL.
+- Mutações em `/auth/*` e `/admin/*` exigem `Origin` igual a `PUBLIC_APP_ORIGIN`.
+- Rate limiting em memória por processo: 5 falhas por conta/endereço e 30 falhas por endereço em janelas de 15 minutos (adequado apenas à instância única de piloto).
 
-## Acesso administrativo
+## Captura guiada de fotos 3D (piloto)
 
-A API exige senha e código TOTP de seis dígitos (MFA), conforme o requisito L2 para autenticação. Guarda a senha somente como hash scrypt e armazena o segredo TOTP cifrado com AES-256-GCM; a chave de cifragem fica em `AUTH_ENCRYPTION_KEY` no ambiente do servidor. O código TOTP tem janela de 30 segundos, tolerância de um intervalo e cada intervalo só pode ser usado uma vez. Cada usuário pode ter uma sessão ativa; um novo login revoga a sessão anterior. O hash SHA-256 do token de sessão é persistido no PostgreSQL. O cookie é `HttpOnly`, `SameSite=Lax`, tem validade absoluta de 12 horas e a sessão expira após 30 minutos sem atividade. Em produção ele usa o prefixo `__Host-` e o atributo `Secure`. As mutações de autenticação exigem `Origin` igual a `PUBLIC_APP_ORIGIN`. O login limita cinco falhas por combinação de conta e endereço de cliente, além de 30 falhas por endereço, por 15 minutos e por processo. Em produção atrás de proxy, ative `TRUST_PROXY=true` somente se o proxy confiável substituir `X-Forwarded-For`; use uma única instância da API nesta configuração de piloto.
+- **Protocolo `v1` (`@cardapio/contracts`)**: mínimo de **20 fotos** (`12` na volta baixa ~40°, `6` na volta elevada ~65° e `2` no topo ~90°), máximo de **36**.
+- **Validação e sanitização no servidor**: verificação de assinatura binária (`JPEG`, `PNG` ou `WebP`, até 15 MiB), dimensões reais mínimas (`720×1280 px`, independente de orientação) e remoção de segmentos EXIF/GPS/XMP/COM antes da gravação em `CAPTURE_STORAGE_DIR`.
+- **Bloqueio autoritativo**: conjuntos incompletos são bloqueados tanto na interface quanto no endpoint `POST /admin/dishes/:id/captures/:captureId/submit` (HTTP `422`).
+- **Câmera ao vivo no celular**: navegadores móveis (iOS Safari e Android Chrome) bloqueiam `getUserMedia` fora de contexto seguro; para testar na rede local com aparelho real, sirva o front-end via **HTTPS** (túnel TLS ou proxy reverso HTTPS encaminhando `/api` para a API).
 
-Para criar o usuário inicial, aplique as duas migrations. Configure um segredo Base32 aleatório com ao menos 160 bits no autenticador TOTP do responsável. Forneça a mesma chave, junto com os demais dados, pelo gerenciador local de segredos: `DATABASE_URL`, `AUTH_ENCRYPTION_KEY` (chave aleatória de 32 bytes em Base64), `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD`, `BOOTSTRAP_ADMIN_TOTP_SECRET`, `PILOT_RESTAURANT_ID` e `PILOT_RESTAURANT_NAME`. A senha inicial precisa ter ao menos 15 caracteres. O bootstrap consulta a lista de senhas vazadas por k-anonymity: só envia o prefixo de cinco caracteres do SHA-1, nunca a senha ou o hash completo; essa etapa precisa de acesso à internet. Após o bootstrap, remova `BOOTSTRAP_ADMIN_PASSWORD` e `BOOTSTRAP_ADMIN_TOTP_SECRET` do ambiente; mantenha a chave de cifragem protegida e respaldada. Para redefinir fatores, um operador deve verificar a identidade do responsável fora de banda antes de executar o bootstrap novamente.
+## Scripts e CI
 
-```sh
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/migrations/001_admin_auth.sql
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/migrations/002_admin_totp_mfa.sql
-pnpm --filter @cardapio/api bootstrap:admin
-pnpm --filter @cardapio/api test
-```
+Na raiz do repositório:
 
-O bootstrap associa explicitamente o usuário ao restaurante configurado no servidor. O navegador não pode escolher um `restaurantId`. `/admin/me` é um exemplo de rota protegida e deriva o restaurante da sessão autenticada.
+- `pnpm dev`: compila `@cardapio/contracts` e inicia `web` + `api` em paralelo
+- `pnpm build`: compila todos os workspaces
+- `pnpm typecheck`: executa `tsc --noEmit` nos workspaces
+- `pnpm lint`: executa `eslint . --max-warnings 0`
+- `pnpm test`: compila `@cardapio/contracts` e executa os testes da API (`tsx --test`) e da Web (`vitest run`)
 
-## Estrutura
+O workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) executa `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, `pnpm test` e `pnpm build` em pushes para `main` e pull requests.
 
-- `apps/web`: React, TypeScript e Vite
-- `apps/api`: Hono em Node.js
-- `apps/worker`: reservado para Sprint 3
-- `packages/contracts`: schemas compartilhados com Zod
-- `infra/docker`: serviços locais
-- `docs/adr`: decisões de arquitetura
+## Documentação e diretrizes
+
+- [ADR 0001 — Fundação em monorepo pnpm](docs/adr/0001-monorepo-foundation.md)
+- [ADR 0002 — Sessões opacas e MFA no painel administrativo](docs/adr/0002-admin-authentication.md)
+- [ADR 0003 — Captura guiada de fotos e armazenamento sanitizado](docs/adr/0003-guided-dish-photo-capture.md)
+- [Regras de engenharia para agentes (`GEMINI.md`)](GEMINI.md)

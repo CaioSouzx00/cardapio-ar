@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
-import type { AuthenticatedSession, AuthRepository, AdminUser } from "./domain/auth.js";
-import { createApp } from "./app.js";
-import { hashPassword } from "./application/password.js";
-import { decryptTotpSecret, encryptTotpSecret, matchingTotpStep, totpCodeAtStep } from "./application/totp.js";
+import type { AuthenticatedSession, AuthRepository, AdminUser } from "../domain/auth.js";
+import { createApp } from "../app.js";
+import { hashPassword } from "../application/password.js";
+import { decryptTotpSecret, encryptTotpSecret, matchingTotpStep, totpCodeAtStep } from "../application/totp.js";
 
 const ORIGIN = "http://localhost:5173";
 const RESTAURANT_ID = "pilot-restaurant-configured-on-server";

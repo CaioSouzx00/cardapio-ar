@@ -5,10 +5,10 @@ import {
   captureAngleGroups,
   type CaptureValidationResult,
 } from "@cardapio/contracts";
-import { describeSlot, nextExtraSlotKey } from "./capture-helpers";
+import { describeSlot, nextExtraSlotKey } from "../services/capture-helpers";
 import { CapturePreviewModal } from "./CapturePreviewModal";
 import { CaptureSlotCard } from "./CaptureSlotCard";
-import type { LocalDraftPhoto } from "./draft-storage";
+import type { LocalDraftPhoto } from "../services/draft-storage";
 
 type CaptureReviewStepProps = {
   photos: Record<string, LocalDraftPhoto>;

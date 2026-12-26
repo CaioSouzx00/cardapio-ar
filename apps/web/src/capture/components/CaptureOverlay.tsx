@@ -1,5 +1,5 @@
 import { CAPTURE_PROTOCOL_RULES, type CaptureSlotSpec } from "@cardapio/contracts";
-import type { LocalDraftPhoto } from "./draft-storage";
+import type { LocalDraftPhoto } from "../services/draft-storage";
 
 type CaptureOverlayProps = {
   activeSlot: CaptureSlotSpec;

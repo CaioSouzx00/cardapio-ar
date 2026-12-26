@@ -1,5 +1,5 @@
-import { orientationLabel } from "./capture-helpers";
-import type { LocalDraftPhoto } from "./draft-storage";
+import { orientationLabel } from "../services/capture-helpers";
+import type { LocalDraftPhoto } from "../services/draft-storage";
 
 type CaptureSlotCardProps = {
   slotKey: string;
