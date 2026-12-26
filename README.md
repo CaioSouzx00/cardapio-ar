@@ -26,6 +26,9 @@ Antes de iniciar a API, configure em `.env` (ignorado pelo Git) `AUTH_ENCRYPTION
 ```sh
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/migrations/001_admin_auth.sql
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/migrations/002_admin_totp_mfa.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/migrations/003_dishes.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/migrations/004_tables.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/migrations/005_dish_captures.sql
 pnpm --filter @cardapio/api bootstrap:admin
 pnpm typecheck
 pnpm test
@@ -34,6 +37,12 @@ pnpm dev
 ```
 
 A interface Vite fica em http://localhost:5173 e a API em http://localhost:3000. Verifique a API com `curl http://localhost:3000/health/live`; ela retorna `{"status":"ok"}`. `GET /health/ready` consulta o PostgreSQL e retorna HTTP 503 se o banco estiver indisponível.
+
+## Captura guiada de fotos 3D (piloto)
+
+- As fotos enviadas passam por validação de assinatura binária (JPEG, PNG, WebP), leitura real de dimensões (mínimo 720×1280 px, independente de orientação), remoção de metadados EXIF/GPS no servidor e armazenamento local em `CAPTURE_STORAGE_DIR` (padrão `apps/api/storage/captures`).
+- O protocolo padrão (`v1`) exige no mínimo **20 fotos** distribuídas em três voltas (`12` na volta baixa ~40°, `6` na volta elevada ~65° e `2` no topo ~90°, máximo de `36`). Conjuntos incompletos são bloqueados tanto na interface quanto em `POST /admin/dishes/:id/captures/:captureId/submit`.
+- Para testar câmera ao vivo (`getUserMedia`) em **iPhone (Safari)** e **Android (Chrome)** reais na rede local, sirva a aplicação Web em contexto seguro **HTTPS** (túnel TLS ou proxy reverso HTTPS apontando para o Vite com `/api` encaminhado para a API), pois navegadores móveis bloqueiam `getUserMedia` em endereços `http://` não-`localhost`.
 
 Confira o PostgreSQL com:
 
