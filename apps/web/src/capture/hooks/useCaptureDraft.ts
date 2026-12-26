@@ -1,8 +1,8 @@
 import React from "react";
 import type { CaptureSessionDto } from "@cardapio/contracts";
-import type { CaptureClientApi } from "./capture-client";
-import { nextPendingSlotKey } from "./capture-helpers";
-import type { CaptureDraftStore, LocalDraftPhoto } from "./draft-storage";
+import type { CaptureClientApi } from "../services/capture-client";
+import { nextPendingSlotKey } from "../services/capture-helpers";
+import type { CaptureDraftStore, LocalDraftPhoto } from "../services/draft-storage";
 
 export function useCaptureDraft(
   dishId: string,

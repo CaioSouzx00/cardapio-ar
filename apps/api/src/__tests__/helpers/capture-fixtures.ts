@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { CAPTURE_REQUIRED_SLOTS, evaluateCaptureProtocol } from "@cardapio/contracts";
-import type { AdminUser, AuthRepository, AuthenticatedSession } from "../domain/auth.js";
+import type { AdminUser, AuthRepository, AuthenticatedSession } from "../../domain/auth.js";
 import type {
   CaptureRepository,
   DeletePhotoResult,
@@ -9,9 +9,9 @@ import type {
   SubmitCaptureResult,
   UpsertCapturePhotoRecord,
   UpsertPhotoResult,
-} from "../domain/capture.js";
-import { createApp } from "../app.js";
-import { encryptTotpSecret, totpCodeAtStep } from "../application/totp.js";
+} from "../../domain/capture.js";
+import { createApp } from "../../app.js";
+import { encryptTotpSecret, totpCodeAtStep } from "../../application/totp.js";
 
 export const TEST_ORIGIN = "http://localhost:5173";
 export const RESTAURANT_A = "11111111-1111-4111-8111-111111111111";

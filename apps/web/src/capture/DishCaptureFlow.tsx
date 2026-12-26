@@ -1,15 +1,15 @@
 import { CAPTURE_PROTOCOL_RULES, type DishDto } from "@cardapio/contracts";
-import { CaptureCameraStep } from "./CaptureCameraStep";
-import { CapturePrepStep } from "./CapturePrepStep";
-import { CaptureReviewStep } from "./CaptureReviewStep";
-import { defaultCaptureDraftStore, type CaptureDraftStore } from "./draft-storage";
+import { CaptureCameraStep } from "./components/CaptureCameraStep";
+import { CapturePrepStep } from "./components/CapturePrepStep";
+import { CaptureReviewStep } from "./components/CaptureReviewStep";
+import { defaultCaptureDraftStore, type CaptureDraftStore } from "./services/draft-storage";
 import {
   defaultCaptureClientApi,
   useCaptureSession,
   type CaptureClientApi,
-} from "./useCaptureSession";
+} from "./hooks/useCaptureSession";
 
-export type { CaptureClientApi } from "./useCaptureSession";
+export type { CaptureClientApi } from "./hooks/useCaptureSession";
 
 type DishCaptureFlowProps = {
   dish: DishDto;

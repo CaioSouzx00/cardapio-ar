@@ -4,7 +4,7 @@ import {
   mapCameraError,
   requestRearCameraStream,
   stopMediaStream,
-} from "./camera-utils";
+} from "../services/camera-utils";
 
 export function useRearCamera() {
   const [cameraError, setCameraError] = React.useState("");

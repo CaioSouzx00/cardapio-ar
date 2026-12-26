@@ -3,7 +3,7 @@ import {
   captureAngleGroups,
   type CaptureSessionDto,
 } from "@cardapio/contracts";
-import type { PrepChecklistState } from "./useCaptureSession";
+import type { PrepChecklistState } from "../hooks/useCaptureSession";
 
 type CapturePrepStepProps = {
   prepChecks: PrepChecklistState;

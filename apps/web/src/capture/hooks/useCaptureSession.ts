@@ -5,20 +5,20 @@ import {
   evaluateCaptureProtocol,
   type CaptureSessionDto,
 } from "@cardapio/contracts";
-import type { CapturedFrameResult } from "./camera-utils";
+import type { CapturedFrameResult } from "../services/camera-utils";
 import {
   CaptureApiError,
   defaultCaptureClientApi,
   type CaptureClientApi,
-} from "./capture-client";
-import { describeSlot, nextPendingSlotKey } from "./capture-helpers";
-import { submitCaptureToServer } from "./capture-submitter";
-import type { CaptureDraftStore, LocalDraftPhoto } from "./draft-storage";
+} from "../services/capture-client";
+import { describeSlot, nextPendingSlotKey } from "../services/capture-helpers";
+import { submitCaptureToServer } from "../services/capture-submitter";
+import type { CaptureDraftStore, LocalDraftPhoto } from "../services/draft-storage";
 import { useCaptureDraft } from "./useCaptureDraft";
 
 export type FlowStep = "prep" | "camera" | "review" | "submitted";
-export type { CaptureClientApi } from "./capture-client";
-export { defaultCaptureClientApi } from "./capture-client";
+export type { CaptureClientApi } from "../services/capture-client";
+export { defaultCaptureClientApi } from "../services/capture-client";
 
 export type PrepChecklistState = {
   centered: boolean;
