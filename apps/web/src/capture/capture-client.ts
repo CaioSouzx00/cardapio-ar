@@ -1,0 +1,138 @@
+import { hc } from "hono/client";
+import type { ApiType } from "@cardapio/api/client";
+import {
+  capturePhotoMetadataSchema,
+  type CapturePhotoMetadataInput,
+  type CaptureSessionDto,
+  type CaptureValidationResult,
+} from "@cardapio/contracts";
+
+const rpc = hc<ApiType>("/api", {
+  fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+    fetch(input, { ...init, credentials: "same-origin" }),
+});
+
+export class CaptureApiError extends Error {
+  constructor(
+    public readonly code: string,
+    message: string,
+    public readonly validation?: CaptureValidationResult,
+  ) {
+    super(message);
+    this.name = "CaptureApiError";
+  }
+}
+
+const ERROR_MESSAGES: Record<string, string> = {
+  unauthorized: "Sua sessão expirou. Faça login novamente para continuar.",
+  session_expired: "Sua sessão expirou. Faça login novamente para continuar.",
+  dish_not_found: "Prato ou sessão de captura não encontrados.",
+  capture_not_found: "Prato ou sessão de captura não encontrados.",
+  capture_locked: "Esta captura já foi enviada e não pode mais ser alterada.",
+  capture_incomplete: "O servidor bloqueou o envio porque o conjunto de fotos ainda está incompleto.",
+  insufficient_resolution: "Uma das fotos está abaixo da resolução mínima exigida pelo protocolo.",
+  invalid_image: "Arquivo de imagem inválido ou corrompido.",
+  photo_too_large: "A foto excede o limite de 15 MB.",
+  slot_limit_exceeded: "Limite máximo de fotos por captura atingido.",
+};
+
+async function requestCaptureJson<T>(request: Promise<Response>): Promise<T> {
+  const response = await request;
+  if (!response.ok) {
+    const body = (await response.json().catch(() => ({}))) as {
+      error?: string;
+      validation?: CaptureValidationResult;
+    };
+    const code = body.error ?? `http_${response.status}`;
+    const message = ERROR_MESSAGES[code] ?? "Não foi possível concluir a comunicação com o servidor.";
+    throw new CaptureApiError(code, message, body.validation);
+  }
+  return (await response.json()) as T;
+}
+
+export function listDishCaptures(dishId: string): Promise<CaptureSessionDto[]> {
+  return requestCaptureJson(rpc.admin.dishes[":id"].captures.$get({ param: { id: dishId } }));
+}
+
+export function createOrResumeServerCapture(dishId: string): Promise<CaptureSessionDto> {
+  return requestCaptureJson(
+    rpc.admin.dishes[":id"].captures.$post(
+      { param: { id: dishId } },
+      {
+        init: {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ protocolVersion: "v1" }),
+        },
+      },
+    ),
+  );
+}
+
+export function uploadCapturePhotoSlot(input: {
+  dishId: string;
+  captureId: string;
+  slotKey: string;
+  blob: Blob;
+  metadata: CapturePhotoMetadataInput;
+}): Promise<CaptureSessionDto> {
+  const parsedMetadata = capturePhotoMetadataSchema.safeParse(input.metadata);
+  if (!parsedMetadata.success) {
+    return Promise.reject(new CaptureApiError("invalid_metadata", "Metadados da foto inválidos."));
+  }
+
+  const formData = new FormData();
+  const extension = input.blob.type === "image/png" ? "png" : input.blob.type === "image/webp" ? "webp" : "jpg";
+  formData.append("file", input.blob, `${input.slotKey}.${extension}`);
+  formData.append("metadata", JSON.stringify(parsedMetadata.data));
+
+  return requestCaptureJson(
+    fetch(
+      `/api/admin/dishes/${encodeURIComponent(input.dishId)}/captures/${encodeURIComponent(input.captureId)}/photos/${encodeURIComponent(input.slotKey)}`,
+      {
+        method: "PUT",
+        credentials: "same-origin",
+        body: formData,
+      },
+    ),
+  );
+}
+
+export function deleteCapturePhotoSlot(
+  dishId: string,
+  captureId: string,
+  slotKey: string,
+): Promise<CaptureSessionDto> {
+  return requestCaptureJson(
+    fetch(
+      `/api/admin/dishes/${encodeURIComponent(dishId)}/captures/${encodeURIComponent(captureId)}/photos/${encodeURIComponent(slotKey)}`,
+      {
+        method: "DELETE",
+        credentials: "same-origin",
+      },
+    ),
+  );
+}
+
+export type CaptureClientApi = {
+  listDishCaptures: typeof listDishCaptures;
+  createOrResumeServerCapture: typeof createOrResumeServerCapture;
+  uploadCapturePhotoSlot: typeof uploadCapturePhotoSlot;
+  deleteCapturePhotoSlot: typeof deleteCapturePhotoSlot;
+  submitServerCapture: typeof submitServerCapture;
+};
+
+export const defaultCaptureClientApi: CaptureClientApi = {
+  listDishCaptures,
+  createOrResumeServerCapture,
+  uploadCapturePhotoSlot,
+  deleteCapturePhotoSlot,
+  submitServerCapture,
+};
+
+export function submitServerCapture(dishId: string, captureId: string): Promise<CaptureSessionDto> {
+  return requestCaptureJson(
+    rpc.admin.dishes[":id"].captures[":captureId"].submit.$post({
+      param: { id: dishId, captureId },
+    }),
+  );
+}

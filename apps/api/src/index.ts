@@ -1,9 +1,12 @@
 import dotenv from "dotenv";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { Pool } from "pg";
 import { createApp } from "./app.js";
+import { LocalPhotoStorage } from "./infrastructure/local-photo-storage.js";
 import { PostgresAuthRepository } from "./infrastructure/postgres-auth-repository.js";
+import { PostgresCaptureRepository } from "./infrastructure/postgres-capture-repository.js";
 import { PostgresDishRepository } from "./infrastructure/postgres-dish-repository.js";
 import { PostgresTableRepository } from "./infrastructure/postgres-table-repository.js";
 import { encryptionKeyFromEnv } from "./application/totp.js";
@@ -18,6 +21,12 @@ const pool = new Pool({ connectionString: databaseUrl, max: 10, application_name
 const repository = new PostgresAuthRepository(pool);
 const dishRepository = new PostgresDishRepository(pool);
 const tableRepository = new PostgresTableRepository(pool);
+const captureRepository = new PostgresCaptureRepository(pool);
+const repoRootDir = fileURLToPath(new URL("../../..", import.meta.url));
+const captureStorageDir = process.env.CAPTURE_STORAGE_DIR?.trim()
+  ? path.resolve(repoRootDir, process.env.CAPTURE_STORAGE_DIR.trim())
+  : fileURLToPath(new URL("../storage/captures", import.meta.url));
+const photoStorage = new LocalPhotoStorage(captureStorageDir);
 const publicRestaurantId = process.env.PILOT_RESTAURANT_ID;
 if (!publicRestaurantId) throw new Error("PILOT_RESTAURANT_ID is required");
 const app = createApp(repository, {
@@ -26,7 +35,7 @@ const app = createApp(repository, {
   secureCookies: process.env.NODE_ENV === "production",
   authEncryptionKey: encryptionKeyFromEnv(process.env.AUTH_ENCRYPTION_KEY),
   trustProxy: process.env.TRUST_PROXY === "true",
-}, dishRepository, tableRepository);
+}, dishRepository, tableRepository, { captureRepository, photoStorage });
 
 app.get("/health/ready", async (c) => {
   try {
