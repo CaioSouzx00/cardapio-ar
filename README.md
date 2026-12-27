@@ -9,7 +9,7 @@ Monorepo em TypeScript para cardápio digital de restaurantes com preparação p
 - **Mesas e QR Codes (`/admin`)**: cadastro de mesas, ativação/desativação, geração de QR Code para download/impressão e rotação do token público.
 - **Cardápio público (`/menu/:token` e `GET /dishes`)**: exibição rápida de pratos ativos agrupados por categoria, com cache HTTP/ETag em `GET /public/tables/:token`.
 - **Captura guiada de fotos 3D (`/admin/dishes/:id/capture`)**: fluxo mobile-first com checklist de preparo, câmera traseira guiada (`getUserMedia` + fallback de upload), rascunho local em `IndexedDB`, validação do protocolo `v1` no cliente e no servidor, remoção de metadados EXIF/GPS/XMP/COM e gravação fora de diretórios públicos.
-- **Worker 3D (`apps/worker`)**: reservado para a Sprint 3 (nenhum pipeline implementado ainda).
+- **Worker assíncrono (`apps/worker`)**: relay de Transactional Outbox (`capture_outbox_events`), fila Redis/BullMQ (`capture-processing`), consumidor idempotente com heartbeat, retry limitado com backoff exponencial + jitter, timeout e consulta de status (`queued`, `processing`, `succeeded`, `failed`) no painel.
 
 ## Estrutura do repositório
 
@@ -18,12 +18,12 @@ Monorepo em TypeScript para cardápio digital de restaurantes com preparação p
 ├── .github/workflows/ci.yml      # Pipeline de CI (format:check, lint, typecheck, test, build)
 ├── apps/
 │   ├── api/                      # API Hono + PostgreSQL (pg)
-│   │   ├── migrations/           # Migrations SQL numeradas (001 a 005)
+│   │   ├── migrations/           # Migrations SQL numeradas (001 a 006)
 │   │   ├── scripts/              # Bootstrap inicial do administrador (bootstrap-admin.ts)
 │   │   └── src/
 │   │       ├── domain/           # Entidades, erros e interfaces de repositório
 │   │       ├── application/      # Casos de uso, senha, TOTP e sanitizadores de imagem
-│   │       ├── infrastructure/   # Repositórios PostgreSQL e storage local de fotos
+│   │       ├── infrastructure/   # Repositórios PostgreSQL, storage local e fila BullMQ
 │   │       ├── presentation/     # Rotas HTTP Hono, mappers e guards de segurança
 │   │       └── __tests__/        # Testes automatizados e fixtures
 │   ├── web/                      # SPA React 19 + Vite 6 + Hono RPC client
@@ -31,9 +31,9 @@ Monorepo em TypeScript para cardápio digital de restaurantes com preparação p
 │   │       ├── admin/            # Login, gestão de pratos e mesas/QR
 │   │       ├── public/           # Cardápio público acessível por QR Code
 │   │       └── capture/          # Fluxo guiado 3D (components, hooks, services, __tests__)
-│   └── worker/                   # Reservado para Sprint 3
-├── docs/adr/                     # Architecture Decision Records (ADRs 0001–0003)
-├── infra/docker/                 # Docker Compose com PostgreSQL 17 local
+│   └── worker/                   # Worker BullMQ + Outbox Relay fora do ciclo HTTP
+├── docs/adr/                     # Architecture Decision Records (ADRs 0001–0004)
+├── infra/docker/                 # Docker Compose com PostgreSQL 17 e Redis 7 locais
 ├── packages/contracts/           # Schemas Zod, DTOs e regras do protocolo v1 (@cardapio/contracts)
 ├── .env.example                  # Modelo de variáveis de ambiente locais
 ├── biome.json                    # Configuração do formatador Biome
@@ -48,7 +48,7 @@ Monorepo em TypeScript para cardápio digital de restaurantes com preparação p
 
 - **Node.js 22 LTS** (`.nvmrc` define `22`; `engines` exige `>=22 <23`)
 - **Corepack habilitado** (fornece `pnpm@10.12.4`, definido em `packageManager`)
-- **Docker** com **Docker Compose** (para o PostgreSQL 17 local)
+- **Docker** com **Docker Compose** (para PostgreSQL 17 e Redis 7 locais)
 
 ## Configuração local
 
@@ -85,13 +85,13 @@ Antes de iniciar a API ou executar o bootstrap, gere e preencha no `.env`:
 > [!IMPORTANT]
 > Nunca reutilize chaves ou senhas de desenvolvimento em produção. Após executar o `bootstrap:admin`, remova `BOOTSTRAP_ADMIN_PASSWORD` e `BOOTSTRAP_ADMIN_TOTP_SECRET` do `.env`.
 
-### 3. Subir o PostgreSQL e aplicar as migrations
+### 3. Subir o PostgreSQL e o Redis e aplicar as migrations
 
 ```sh
 docker compose -f infra/docker/docker-compose.yml up -d
 ```
 
-Aplique **todas as 5 migrations** na ordem (`001` a `005`):
+Aplique **todas as 6 migrations** na ordem (`001` a `006`):
 
 **Linux / macOS (com `psql` local e `.env` carregado):**
 
@@ -129,8 +129,9 @@ pnpm dev
 
 - **Web (Vite)**: `http://localhost:5173` (encaminha `/api/*` para a API removendo o prefixo `/api`)
 - **API (Hono)**: `http://localhost:3000`
+- **Worker (BullMQ + Outbox)**: inicie em paralelo em outro terminal com `pnpm --filter @cardapio/worker dev`
 - **Liveness**: `GET http://localhost:3000/health/live` → `{"status":"ok"}`
-- **Readiness**: `GET http://localhost:3000/health/ready` → consulta o PostgreSQL e retorna HTTP `503` se indisponível
+- **Readiness**: `GET http://localhost:3000/health/ready` → consulta o PostgreSQL e o Redis (se `REDIS_URL` configurada) e retorna HTTP `503` se indisponíveis
 
 Para acompanhar ou encerrar o PostgreSQL preservando o volume `postgres_data`:
 
@@ -146,6 +147,7 @@ docker compose -f infra/docker/docker-compose.yml down
 | `NODE_ENV`                                            | Não          | `development`                                            | Em `production`, ativa cookies `__Host-` + `Secure`                            |
 | `API_PORT`                                            | Não          | `3000`                                                   | Porta HTTP da API Node.js                                                      |
 | `DATABASE_URL`                                        | Sim          | `postgresql://cardapio:cardapio@localhost:5432/cardapio` | String de conexão PostgreSQL                                                   |
+| `REDIS_URL`                                           | Worker/Fila  | `redis://localhost:6379`                                 | String de conexão Redis usada pela fila BullMQ e worker                        |
 | `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | Docker       | `cardapio`                                               | Credenciais iniciais do container Postgres                                     |
 | `PUBLIC_APP_ORIGIN`                                   | Recomendada  | `http://localhost:5173`                                  | Origem permitida para mutações (`Origin`) e geração de URLs de QR Code         |
 | `AUTH_ENCRYPTION_KEY`                                 | Sim          | _(vazia)_                                                | Chave Base64 de 32 bytes para cifrar segredos TOTP                             |
@@ -191,4 +193,5 @@ O workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) executa `pnpm 
 - [ADR 0001 — Fundação em monorepo pnpm](docs/adr/0001-monorepo-foundation.md)
 - [ADR 0002 — Sessões opacas e MFA no painel administrativo](docs/adr/0002-admin-authentication.md)
 - [ADR 0003 — Captura guiada de fotos e armazenamento sanitizado](docs/adr/0003-guided-dish-photo-capture.md)
+- [ADR 0004 — Processamento assíncrono com Transactional Outbox e worker BullMQ](docs/adr/0004-async-capture-processing-outbox-worker.md)
 - [Regras de engenharia para agentes (`GEMINI.md`)](GEMINI.md)

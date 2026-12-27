@@ -1,12 +1,20 @@
-import type {
-  AllowedCaptureMimeType,
-  CaptureAngleGroup,
-  CaptureOrientation,
-  CaptureSource,
-  CaptureStatus,
-  CAPTURE_PROTOCOL_VERSION,
+import {
+  CAPTURE_OUTBOX_EVENT_TYPE,
+  captureProcessingJobPayloadSchema,
+  type AllowedCaptureMimeType,
+  type CaptureAngleGroup,
+  type CaptureOrientation,
+  type CaptureProcessingStatus,
+  type CaptureSource,
+  type CaptureStatus,
+  type CAPTURE_PROTOCOL_VERSION,
 } from "@cardapio/contracts";
-import type { DishCapture, DishCapturePhoto } from "../domain/capture.js";
+import type {
+  CaptureOutboxEvent,
+  CaptureProcessingJob,
+  DishCapture,
+  DishCapturePhoto,
+} from "../domain/capture.js";
 
 export type CaptureRow = {
   id: string;
@@ -43,11 +51,47 @@ export type PhotoRow = {
   updated_at: Date;
 };
 
+export type JobRow = {
+  id: string;
+  restaurant_id: string;
+  dish_id: string;
+  capture_id: string;
+  status: CaptureProcessingStatus;
+  attempt_count: number;
+  max_attempts: number;
+  worker_id: string | null;
+  queued_at: Date;
+  started_at: Date | null;
+  last_heartbeat_at: Date | null;
+  finished_at: Date | null;
+  duration_ms: number | null;
+  failure_code: string | null;
+  failure_reason: string | null;
+  created_at: Date;
+  updated_at: Date;
+};
+
+export type OutboxRow = {
+  id: string;
+  restaurant_id: string;
+  aggregate_id: string;
+  event_type: typeof CAPTURE_OUTBOX_EVENT_TYPE;
+  payload: unknown;
+  attempts: number;
+  max_attempts: number;
+};
+
 export const CAPTURE_COLUMNS =
   "id, restaurant_id, dish_id, created_by_user_id, status, protocol_version, submitted_at, created_at, updated_at";
 
 export const PHOTO_COLUMNS =
   "id, capture_id, restaurant_id, dish_id, slot_key, angle_group, slot_index, target_angle_deg, storage_key, sha256_hex, mime_type, byte_size, width, height, orientation, capture_source, location_metadata_stripped, captured_at, created_at, updated_at";
+
+export const JOB_COLUMNS =
+  "id, restaurant_id, dish_id, capture_id, status, attempt_count, max_attempts, worker_id, queued_at, started_at, last_heartbeat_at, finished_at, duration_ms, failure_code, failure_reason, created_at, updated_at";
+
+export const OUTBOX_COLUMNS =
+  "id, restaurant_id, aggregate_id, event_type, payload, attempts, max_attempts";
 
 export function mapPhotoRow(row: PhotoRow): DishCapturePhoto {
   return {
@@ -74,7 +118,45 @@ export function mapPhotoRow(row: PhotoRow): DishCapturePhoto {
   };
 }
 
-export function mapCaptureRow(row: CaptureRow, photos: DishCapturePhoto[]): DishCapture {
+export function mapJobRow(row: JobRow): CaptureProcessingJob {
+  return {
+    id: row.id,
+    restaurantId: row.restaurant_id,
+    dishId: row.dish_id,
+    captureId: row.capture_id,
+    status: row.status,
+    attemptCount: row.attempt_count,
+    maxAttempts: row.max_attempts,
+    workerId: row.worker_id,
+    queuedAt: row.queued_at,
+    startedAt: row.started_at,
+    lastHeartbeatAt: row.last_heartbeat_at,
+    finishedAt: row.finished_at,
+    durationMs: row.duration_ms,
+    failureCode: row.failure_code,
+    failureReason: row.failure_reason,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapOutboxRow(row: OutboxRow): CaptureOutboxEvent {
+  return {
+    id: row.id,
+    restaurantId: row.restaurant_id,
+    aggregateId: row.aggregate_id,
+    eventType: row.event_type,
+    payload: captureProcessingJobPayloadSchema.parse(row.payload),
+    attempts: row.attempts,
+    maxAttempts: row.max_attempts,
+  };
+}
+
+export function mapCaptureRow(
+  row: CaptureRow,
+  photos: DishCapturePhoto[],
+  processingJob: CaptureProcessingJob | null = null,
+): DishCapture {
   return {
     id: row.id,
     restaurantId: row.restaurant_id,
@@ -86,5 +168,6 @@ export function mapCaptureRow(row: CaptureRow, photos: DishCapturePhoto[]): Dish
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     photos,
+    processingJob,
   };
 }

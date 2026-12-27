@@ -12,6 +12,7 @@ import { LocalPhotoStorage } from "../infrastructure/local-photo-storage.js";
 import {
   DISH_A,
   DISH_B,
+  FakeOutboxDispatcher,
   InMemoryAuthRepo,
   InMemoryCaptureRepo,
   loginTestUser,
@@ -27,8 +28,12 @@ import {
 let testPasswordHash = "";
 let tempStorageDir = "";
 
-function buildCaptureTestApp() {
-  return createApp(
+function buildCaptureTestApp(options?: { failQueueDispatch?: boolean }) {
+  const captureRepository = new InMemoryCaptureRepo();
+  const outboxDispatcher = new FakeOutboxDispatcher(captureRepository);
+  outboxDispatcher.shouldFail = options?.failQueueDispatch ?? false;
+
+  const app = createApp(
     new InMemoryAuthRepo(testPasswordHash),
     {
       publicAppOrigin: TEST_ORIGIN,
@@ -39,10 +44,12 @@ function buildCaptureTestApp() {
     undefined,
     undefined,
     {
-      captureRepository: new InMemoryCaptureRepo(),
+      captureRepository,
       photoStorage: new LocalPhotoStorage(tempStorageDir),
+      outboxDispatcher,
     },
   );
+  return { app, captureRepository, outboxDispatcher };
 }
 
 before(async () => {
@@ -118,7 +125,7 @@ describe("capture protocol and image sanitizer", () => {
 
 describe("capture API endpoints, authorization, and authoritative submission gating", () => {
   it("enforces authentication, CSRF origin, and tenant isolation across restaurants", async () => {
-    const app = buildCaptureTestApp();
+    const { app } = buildCaptureTestApp();
 
     const unauth = await app.request(`/admin/dishes/${DISH_A}/captures`, {
       method: "POST",
@@ -141,7 +148,7 @@ describe("capture API endpoints, authorization, and authoritative submission gat
   });
 
   it("blocks incomplete submission, strips GPS on upload, supports delete/retake, and locks after submit", async () => {
-    const app = buildCaptureTestApp();
+    const { app } = buildCaptureTestApp();
     const cookieA = await loginTestUser(app, "a@example.test");
 
     const createRes = await app.request(`/admin/dishes/${DISH_A}/captures`, {
@@ -229,5 +236,88 @@ describe("capture API endpoints, authorization, and authoritative submission gat
       { method: "DELETE", headers: { Origin: TEST_ORIGIN, Cookie: cookieA } },
     );
     assert.equal(lockedDelete.status, 409);
+  });
+
+  it("creates an idempotent processing job on submit, handles repeated submit, and degrades gracefully if Redis is unavailable", async () => {
+    const { app, captureRepository, outboxDispatcher } = buildCaptureTestApp({
+      failQueueDispatch: true,
+    });
+    const cookieA = await loginTestUser(app, "a@example.test");
+    const cookieB = await loginTestUser(app, "b@example.test");
+
+    const createRes = await app.request(`/admin/dishes/${DISH_A}/captures`, {
+      method: "POST",
+      headers: { Origin: TEST_ORIGIN, Cookie: cookieA, "Content-Type": "application/json" },
+      body: JSON.stringify({ protocolVersion: "v1" }),
+    });
+    const draft = (await createRes.json()) as { id: string };
+    const jpegBytes = makeSyntheticJpeg(1280, 720);
+    for (const slot of CAPTURE_REQUIRED_SLOTS) {
+      const putRes = await uploadSlotRequest(app, cookieA, DISH_A, draft.id, slot, jpegBytes);
+      assert.equal(putRes.status, 200);
+    }
+
+    // Even when Redis enqueue fails, submit returns quickly and keeps outbox event pending for worker relay.
+    const firstSubmit = await app.request(`/admin/dishes/${DISH_A}/captures/${draft.id}/submit`, {
+      method: "POST",
+      headers: { Origin: TEST_ORIGIN, Cookie: cookieA },
+    });
+    assert.equal(firstSubmit.status, 200);
+    const firstBody = (await firstSubmit.json()) as {
+      status: string;
+      processingJob: { id: string; status: string; attemptCount: number } | null;
+    };
+    assert.equal(firstBody.status, "submitted");
+    assert.ok(firstBody.processingJob);
+    assert.equal(firstBody.processingJob.status, "queued");
+    assert.equal(firstBody.processingJob.attemptCount, 0);
+    assert.equal(captureRepository.jobs.size, 1);
+    assert.equal(captureRepository.outbox.get(firstBody.processingJob.id)?.status, "pending");
+
+    // Once Redis recovers, repeating submit is idempotent: no duplicate job is created and pending outbox dispatches.
+    outboxDispatcher.shouldFail = false;
+    const secondSubmit = await app.request(`/admin/dishes/${DISH_A}/captures/${draft.id}/submit`, {
+      method: "POST",
+      headers: { Origin: TEST_ORIGIN, Cookie: cookieA },
+    });
+    assert.equal(secondSubmit.status, 200);
+    const secondBody = (await secondSubmit.json()) as {
+      processingJob: { id: string; status: string } | null;
+    };
+    assert.equal(secondBody.processingJob?.id, firstBody.processingJob.id);
+    assert.equal(captureRepository.jobs.size, 1);
+    assert.equal(outboxDispatcher.dispatched.length, 1);
+    assert.equal(captureRepository.outbox.get(firstBody.processingJob.id)?.status, "published");
+
+    // Repeating submit a third time neither creates a job nor re-dispatches already-published outbox.
+    const thirdSubmit = await app.request(`/admin/dishes/${DISH_A}/captures/${draft.id}/submit`, {
+      method: "POST",
+      headers: { Origin: TEST_ORIGIN, Cookie: cookieA },
+    });
+    assert.equal(thirdSubmit.status, 200);
+    assert.equal(captureRepository.jobs.size, 1);
+    assert.equal(outboxDispatcher.dispatched.length, 1);
+
+    // Status endpoint returns job cleanly for owner restaurant and blocks anonymous/cross-tenant access.
+    const jobRes = await app.request(`/admin/dishes/${DISH_A}/captures/${draft.id}/job`, {
+      headers: { Cookie: cookieA },
+    });
+    assert.equal(jobRes.status, 200);
+    const jobDto = (await jobRes.json()) as {
+      id: string;
+      status: string;
+      durationMs: number | null;
+    };
+    assert.equal(jobDto.id, firstBody.processingJob.id);
+    assert.equal(jobDto.status, "queued");
+    assert.equal(jobDto.durationMs, null);
+
+    const unauthJob = await app.request(`/admin/dishes/${DISH_A}/captures/${draft.id}/job`);
+    assert.equal(unauthJob.status, 401);
+
+    const crossTenantJob = await app.request(`/admin/dishes/${DISH_A}/captures/${draft.id}/job`, {
+      headers: { Cookie: cookieB },
+    });
+    assert.equal(crossTenantJob.status, 404);
   });
 });

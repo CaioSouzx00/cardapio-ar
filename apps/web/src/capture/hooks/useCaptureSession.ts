@@ -3,6 +3,7 @@ import {
   CAPTURE_REQUIRED_SLOTS,
   capturePhotoMetadataSchema,
   evaluateCaptureProtocol,
+  type CaptureProcessingJobDto,
   type CaptureSessionDto,
 } from "@cardapio/contracts";
 import type { CapturedFrameResult } from "../services/camera-utils";
@@ -32,10 +33,27 @@ const EMPTY_CHECKLIST: PrepChecklistState = {
   evenLighting: false,
 };
 
+const DEFAULT_JOB_POLL_MS = 3_000;
+
+function isActiveJobStatus(job: CaptureProcessingJobDto | null): boolean {
+  return job !== null && (job.status === "queued" || job.status === "processing");
+}
+
+function applyUpdatedJobs(
+  sessions: CaptureSessionDto[],
+  updates: ReadonlyMap<string, CaptureProcessingJobDto>,
+): CaptureSessionDto[] {
+  return sessions.map((session) => {
+    const updated = updates.get(session.id);
+    return updated ? { ...session, processingJob: updated } : session;
+  });
+}
+
 export function useCaptureSession(
   dishId: string,
   draftStore: CaptureDraftStore,
   captureApi: CaptureClientApi = defaultCaptureClientApi,
+  pollIntervalMs = DEFAULT_JOB_POLL_MS,
 ) {
   const [step, setStep] = React.useState<FlowStep>("prep");
   const [prepChecks, setPrepChecks] = React.useState<PrepChecklistState>(EMPTY_CHECKLIST);
@@ -50,6 +68,55 @@ export function useCaptureSession(
   } | null>(null);
 
   const draft = useCaptureDraft(dishId, draftStore, captureApi, CAPTURE_REQUIRED_SLOTS[0]!.slotKey);
+
+  const activeCaptureIds = React.useMemo(() => {
+    const ids = new Set<string>();
+    for (const item of draft.submittedHistory) {
+      if (isActiveJobStatus(item.processingJob)) ids.add(item.id);
+    }
+    if (lastSubmitted && isActiveJobStatus(lastSubmitted.processingJob)) {
+      ids.add(lastSubmitted.id);
+    }
+    return [...ids];
+  }, [draft.submittedHistory, lastSubmitted]);
+
+  const refreshActiveJobs = React.useCallback(async () => {
+    if (activeCaptureIds.length === 0) return;
+    const entries = await Promise.all(
+      activeCaptureIds.map(async (captureId) => {
+        try {
+          const job = await captureApi.getCaptureProcessingJob(dishId, captureId);
+          return [captureId, job] as const;
+        } catch {
+          return null;
+        }
+      }),
+    );
+    const updates = new Map<string, CaptureProcessingJobDto>();
+    for (const entry of entries) {
+      if (entry) updates.set(entry[0], entry[1]);
+    }
+    if (updates.size === 0) return;
+    draft.setSubmittedHistory((prev) => applyUpdatedJobs(prev, updates));
+    setLastSubmitted((prev) => {
+      if (!prev) return prev;
+      const updated = updates.get(prev.id);
+      return updated ? { ...prev, processingJob: updated } : prev;
+    });
+  }, [activeCaptureIds, captureApi, dishId, draft]);
+
+  React.useEffect(() => {
+    if (activeCaptureIds.length === 0) return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      if (!active) return;
+      void refreshActiveJobs();
+    }, pollIntervalMs);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [activeCaptureIds, pollIntervalMs, refreshActiveJobs]);
 
   React.useEffect(() => {
     if (draft.checklistConfirmed) {
@@ -209,5 +276,6 @@ export function useCaptureSession(
     startRetake,
     discardDraft,
     submitCapture,
+    refreshActiveJobs,
   };
 }

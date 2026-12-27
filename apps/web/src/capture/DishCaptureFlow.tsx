@@ -1,5 +1,6 @@
 import { CAPTURE_PROTOCOL_RULES, type DishDto } from "@cardapio/contracts";
 import { CaptureCameraStep } from "./components/CaptureCameraStep";
+import { CaptureJobStatusCard } from "./components/CaptureJobStatusCard";
 import { CapturePrepStep } from "./components/CapturePrepStep";
 import { CaptureReviewStep } from "./components/CaptureReviewStep";
 import { defaultCaptureDraftStore, type CaptureDraftStore } from "./services/draft-storage";
@@ -16,6 +17,7 @@ type DishCaptureFlowProps = {
   onBack: () => void;
   draftStore?: CaptureDraftStore;
   captureApi?: CaptureClientApi;
+  jobPollIntervalMs?: number;
 };
 
 export function DishCaptureFlow({
@@ -23,8 +25,9 @@ export function DishCaptureFlow({
   onBack,
   draftStore = defaultCaptureDraftStore,
   captureApi = defaultCaptureClientApi,
+  jobPollIntervalMs,
 }: DishCaptureFlowProps) {
-  const session = useCaptureSession(dish.id, draftStore, captureApi);
+  const session = useCaptureSession(dish.id, draftStore, captureApi, jobPollIntervalMs);
 
   return (
     <main className="capture-shell">
@@ -70,6 +73,7 @@ export function DishCaptureFlow({
           onChangePrepChecks={session.setPrepChecks}
           photoCount={session.photoList.length}
           submittedHistory={session.submittedHistory}
+          onRefreshJobs={() => void session.refreshActiveJobs()}
           onStartCamera={() => {
             session.setChecklistConfirmed(true);
             session.setRetakeReturnToReview(false);
@@ -122,8 +126,12 @@ export function DishCaptureFlow({
           <p>
             O conjunto de <strong>{session.lastSubmitted.photos.length} fotos</strong> de{" "}
             <strong>{dish.name}</strong> foi validado pelo servidor, teve metadados de localização
-            removidos e ficou registrado para a próxima etapa de geração 3D.
+            removidos e foi enfileirado para processamento em segundo plano.
           </p>
+          <CaptureJobStatusCard
+            job={session.lastSubmitted.processingJob}
+            onRefresh={() => void session.refreshActiveJobs()}
+          />
           <div className="actions">
             <button type="button" onClick={onBack}>
               Voltar aos pratos

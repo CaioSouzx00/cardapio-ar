@@ -44,18 +44,18 @@ The following describes the current repository. If the code changes, inspect the
 - Runtime: Node.js 22; package manager is pinned to pnpm 10.12.4.
 - Language: TypeScript with strict compiler settings.
 - Web: React 19, Vite 6, TypeScript, and the Hono RPC client.
-- API: Hono on Node.js, using `pg` and PostgreSQL.
+- API: Hono on Node.js, using `pg`, PostgreSQL, and BullMQ/Redis for outbox job dispatch.
 - Shared contracts: `packages/contracts`, using Zod schemas and inferred TypeScript types.
 - Persistence: PostgreSQL; SQL migrations live in `apps/api/migrations/`.
 - API persistence adapters live in `apps/api/src/infrastructure/`.
 - API domain types and repository interfaces live in `apps/api/src/domain/`.
 - Application use cases live in `apps/api/src/application/`.
-- Local database infrastructure is defined in `infra/docker/docker-compose.yml`.
-- `apps/worker` is reserved for a future stage. It is not an invitation to implement a worker now.
+- Local database and queue infrastructure is defined in `infra/docker/docker-compose.yml` (PostgreSQL 17 and Redis 7).
+- `apps/worker` (`@cardapio/worker`) runs the Transactional Outbox relay and BullMQ consumer outside the HTTP request cycle.
 - CI quality gate: `.github/workflows/ci.yml` runs `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` on pull requests and pushes to `main`.
 - Current root scripts: `pnpm dev`, `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm format`, `pnpm format:check`, and `pnpm test`.
 
-Important: the current implementation uses direct, parameterized SQL through `pg`. Drizzle ORM is not part of the verified current stack. Do not introduce Drizzle, Prisma, an ORM, Redis, BullMQ, Kafka, microservices, Kubernetes, or another infrastructure component unless a task explicitly requires it and the decision is justified and approved.
+Important: the current implementation uses direct, parameterized SQL through `pg` and BullMQ on Redis for async capture processing (ADR 0004). Drizzle ORM is not part of the verified current stack. Do not introduce Drizzle, Prisma, an ORM, Kafka, microservices, Kubernetes, or another unapproved infrastructure component unless a task explicitly requires it and the decision is justified and approved.
 
 ## 4. Architecture and dependency boundaries
 

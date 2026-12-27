@@ -4,12 +4,14 @@ import {
   type CaptureSessionDto,
 } from "@cardapio/contracts";
 import type { PrepChecklistState } from "../hooks/useCaptureSession";
+import { CaptureJobStatusCard } from "./CaptureJobStatusCard";
 
 type CapturePrepStepProps = {
   prepChecks: PrepChecklistState;
   onChangePrepChecks: (next: PrepChecklistState) => void;
   photoCount: number;
   submittedHistory: CaptureSessionDto[];
+  onRefreshJobs: () => void;
   onStartCamera: () => void;
   onGoToReview: () => void;
 };
@@ -19,6 +21,7 @@ export function CapturePrepStep({
   onChangePrepChecks,
   photoCount,
   submittedHistory,
+  onRefreshJobs,
   onStartCamera,
   onGoToReview,
 }: CapturePrepStepProps) {
@@ -119,11 +122,15 @@ export function CapturePrepStep({
           <h3>Capturas já enviadas</h3>
           <ul>
             {submittedHistory.map((item) => (
-              <li key={item.id}>
-                <span>
-                  Enviada em {new Date(item.submittedAt ?? item.createdAt).toLocaleString("pt-BR")}
-                </span>
-                <strong>{item.photos.length} fotos válidas</strong>
+              <li key={item.id} className="submitted-history-item">
+                <div className="submitted-history-row">
+                  <span>
+                    Enviada em{" "}
+                    {new Date(item.submittedAt ?? item.createdAt).toLocaleString("pt-BR")}
+                  </span>
+                  <strong>{item.photos.length} fotos válidas</strong>
+                </div>
+                <CaptureJobStatusCard job={item.processingJob} onRefresh={onRefreshJobs} />
               </li>
             ))}
           </ul>

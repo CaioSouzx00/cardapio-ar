@@ -11,7 +11,7 @@ import {
 } from "@cardapio/contracts";
 import type { CaptureUseCases } from "../application/captures.js";
 import { CaptureDomainError } from "../domain/capture.js";
-import { toCaptureSessionDto } from "./capture-mapper.js";
+import { toCaptureProcessingJobDto, toCaptureSessionDto } from "./capture-mapper.js";
 import { parseJsonSafely, type AppEnvironment } from "./http-guards.js";
 
 function parseUuid(c: Context<AppEnvironment>, name: string): string | null {
@@ -186,6 +186,8 @@ export function createCaptureRoutes(
             dishId,
             captureId,
             totalPhotos: submitted.photos.length,
+            jobId: submitted.processingJob?.id ?? null,
+            jobStatus: submitted.processingJob?.status ?? null,
           }),
         );
         return c.json(toCaptureSessionDto(submitted));
@@ -204,6 +206,15 @@ export function createCaptureRoutes(
         }
         throw error;
       }
+    })
+    .get("/admin/dishes/:id/captures/:captureId/job", requireSession, async (c) => {
+      if (!captures) return c.json({ error: "not_found" }, 404);
+      const dishId = parseUuid(c, "id");
+      const captureId = parseUuid(c, "captureId");
+      if (!dishId || !captureId) return c.json({ error: "invalid_request" }, 400);
+
+      const job = await captures.getProcessingJob(c.get("session").restaurantId, dishId, captureId);
+      return job ? c.json(toCaptureProcessingJobDto(job)) : c.json({ error: "not_found" }, 404);
     })
     .get("/admin/dishes/:id/captures/:captureId/photos/:photoId", requireSession, async (c) => {
       if (!captures) return c.json({ error: "not_found" }, 404);

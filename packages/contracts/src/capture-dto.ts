@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { CaptureProcessingJobDto } from "./capture-job.js";
 import {
   CAPTURE_PROTOCOL_VERSION,
   captureAngleGroups,
@@ -87,4 +88,5 @@ export type CaptureSessionDto = {
   submittedAt: string | null;
   photos: CapturePhotoDto[];
   validation: CaptureValidationResult;
+  processingJob: CaptureProcessingJobDto | null;
 };

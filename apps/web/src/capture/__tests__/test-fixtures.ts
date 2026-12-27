@@ -1,5 +1,10 @@
 import { vi } from "vitest";
-import { CAPTURE_REQUIRED_SLOTS, type CaptureSessionDto, type DishDto } from "@cardapio/contracts";
+import {
+  CAPTURE_REQUIRED_SLOTS,
+  type CaptureProcessingJobDto,
+  type CaptureSessionDto,
+  type DishDto,
+} from "@cardapio/contracts";
 import type { CaptureClientApi } from "../services/capture-client";
 import type {
   CaptureDraftRecord,
@@ -83,6 +88,24 @@ export function createFakeCaptureApi(): CaptureClientApi {
         top: { captured: 0, required: 2, missingSlots: [] },
       },
     },
+    processingJob: null,
+  };
+
+  const queuedJob: CaptureProcessingJobDto = {
+    id: "77777777-7777-4777-8777-000000000001",
+    captureId: baseSession.id,
+    dishId: TEST_DISH.id,
+    status: "queued",
+    attemptCount: 0,
+    maxAttempts: 5,
+    queuedAt: "2026-12-25T12:10:00.000Z",
+    startedAt: null,
+    lastHeartbeatAt: null,
+    finishedAt: null,
+    durationMs: null,
+    failureCode: null,
+    failureReason: null,
+    updatedAt: "2026-12-25T12:10:00.000Z",
   };
 
   return {
@@ -95,6 +118,7 @@ export function createFakeCaptureApi(): CaptureClientApi {
         ...baseSession,
         status: "submitted",
         submittedAt: "2026-12-25T12:10:00.000Z",
+        processingJob: queuedJob,
         photos: CAPTURE_REQUIRED_SLOTS.map((slot, index) => ({
           id: `66666666-6666-4666-8666-${String(index + 1).padStart(12, "0")}`,
           slotKey: slot.slotKey,
@@ -113,6 +137,7 @@ export function createFakeCaptureApi(): CaptureClientApi {
         })),
       }),
     ),
+    getCaptureProcessingJob: vi.fn(async () => queuedJob),
   };
 }
 
