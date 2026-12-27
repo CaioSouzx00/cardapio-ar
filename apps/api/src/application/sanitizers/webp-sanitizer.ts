@@ -46,9 +46,14 @@ export function stripWebpMetadata(raw: Buffer): { buffer: Buffer; width: number;
     }
 
     if (fourCc !== "EXIF" && fourCc !== "XMP ") {
-      const chunkCopy = Buffer.from(raw.subarray(offset, offset + totalChunkLength));
-      if (fourCc === "VP8X" && chunkSize >= 1) chunkCopy[8] = chunkCopy[8]! & ~0x0c;
-      payloadChunks.push(chunkCopy);
+      const slice = raw.subarray(offset, offset + totalChunkLength);
+      if (fourCc === "VP8X" && chunkSize >= 1) {
+        const chunkCopy = Buffer.from(slice);
+        chunkCopy[8] = chunkCopy[8]! & ~0x0c;
+        payloadChunks.push(chunkCopy);
+      } else {
+        payloadChunks.push(slice);
+      }
     }
     offset += totalChunkLength;
   }

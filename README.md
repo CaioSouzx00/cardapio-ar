@@ -88,7 +88,7 @@ Antes de iniciar a API ou executar o bootstrap, gere e preencha no `.env`:
 ### 3. Subir o PostgreSQL e o Redis e aplicar as migrations
 
 ```sh
-docker compose -f infra/docker/docker-compose.yml up -d
+docker compose --env-file .env -f infra/docker/docker-compose.yml up -d
 ```
 
 Aplique **todas as 6 migrations** na ordem (`001` a `006`):
@@ -130,6 +130,7 @@ pnpm dev
 - **Web (Vite)**: `http://localhost:5173` (encaminha `/api/*` para a API removendo o prefixo `/api`)
 - **API (Hono)**: `http://localhost:3000`
 - **Worker (BullMQ + Outbox)**: inicie em paralelo em outro terminal com `pnpm --filter @cardapio/worker dev`
+- **Modo enxuto compilado (menor memória/latência local)**: após `pnpm build`, execute `node apps/api/dist/index.js`, `node apps/worker/dist/index.js` e `pnpm --filter @cardapio/web preview --port 5173`
 - **Liveness**: `GET http://localhost:3000/health/live` → `{"status":"ok"}`
 - **Readiness**: `GET http://localhost:3000/health/ready` → consulta o PostgreSQL e o Redis (se `REDIS_URL` configurada) e retorna HTTP `503` se indisponíveis
 
@@ -147,7 +148,9 @@ docker compose -f infra/docker/docker-compose.yml down
 | `NODE_ENV`                                            | Não          | `development`                                            | Em `production`, ativa cookies `__Host-` + `Secure`                            |
 | `API_PORT`                                            | Não          | `3000`                                                   | Porta HTTP da API Node.js                                                      |
 | `DATABASE_URL`                                        | Sim          | `postgresql://cardapio:cardapio@localhost:5432/cardapio` | String de conexão PostgreSQL                                                   |
+| `POSTGRES_HOST_PORT`                                  | Docker       | `5432`                                                   | Porta exposta no host para o container PostgreSQL                              |
 | `REDIS_URL`                                           | Worker/Fila  | `redis://localhost:6379`                                 | String de conexão Redis usada pela fila BullMQ e worker                        |
+| `REDIS_HOST_PORT`                                     | Docker       | `6379`                                                   | Porta exposta no host para o container Redis                                   |
 | `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | Docker       | `cardapio`                                               | Credenciais iniciais do container Postgres                                     |
 | `PUBLIC_APP_ORIGIN`                                   | Recomendada  | `http://localhost:5173`                                  | Origem permitida para mutações (`Origin`) e geração de URLs de QR Code         |
 | `AUTH_ENCRYPTION_KEY`                                 | Sim          | _(vazia)_                                                | Chave Base64 de 32 bytes para cifrar segredos TOTP                             |

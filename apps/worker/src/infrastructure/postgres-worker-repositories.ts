@@ -51,6 +51,12 @@ export class PostgresOutboxRepository implements OutboxRepository {
   constructor(private readonly pool: Pool) {}
 
   async claimPendingBatch(limit: number, leaseMs: number): Promise<PendingOutboxEvent[]> {
+    const probe = await this.pool.query({
+      name: "worker_outbox_has_pending",
+      text: "SELECT 1 FROM capture_outbox_events WHERE status = 'pending' AND next_attempt_at <= now() LIMIT 1",
+    });
+    if (probe.rowCount === 0) return [];
+
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -91,12 +97,13 @@ export class PostgresOutboxRepository implements OutboxRepository {
   }
 
   async markPublished(eventId: string): Promise<void> {
-    await this.pool.query(
-      `UPDATE capture_outbox_events
-       SET status = 'published', published_at = now(), last_error = NULL, updated_at = now()
-       WHERE id = $1 AND status = 'pending'`,
-      [eventId],
-    );
+    await this.pool.query({
+      name: "worker_outbox_mark_published",
+      text: `UPDATE capture_outbox_events
+             SET status = 'published', published_at = now(), last_error = NULL, updated_at = now()
+             WHERE id = $1 AND status = 'pending'`,
+      values: [eventId],
+    });
   }
 
   async recordRetry(
@@ -252,28 +259,30 @@ export class PostgresCaptureJobRepository implements CaptureJobRepository {
   }
 
   async heartbeat(jobId: string, workerId: string): Promise<boolean> {
-    const result = await this.pool.query(
-      `UPDATE capture_processing_jobs
-       SET last_heartbeat_at = now(), updated_at = now()
-       WHERE id = $1 AND status = 'processing' AND worker_id = $2`,
-      [jobId, workerId],
-    );
+    const result = await this.pool.query({
+      name: "worker_job_heartbeat",
+      text: `UPDATE capture_processing_jobs
+             SET last_heartbeat_at = now(), updated_at = now()
+             WHERE id = $1 AND status = 'processing' AND worker_id = $2`,
+      values: [jobId, workerId],
+    });
     return result.rowCount === 1;
   }
 
   async markSucceeded(jobId: string, workerId: string, durationMs: number): Promise<boolean> {
-    const result = await this.pool.query(
-      `UPDATE capture_processing_jobs
-       SET status = 'succeeded',
-           finished_at = now(),
-           duration_ms = $3,
-           last_heartbeat_at = now(),
-           failure_code = NULL,
-           failure_reason = NULL,
-           updated_at = now()
-       WHERE id = $1 AND status = 'processing' AND worker_id = $2`,
-      [jobId, workerId, durationMs],
-    );
+    const result = await this.pool.query({
+      name: "worker_job_mark_succeeded",
+      text: `UPDATE capture_processing_jobs
+             SET status = 'succeeded',
+                 finished_at = now(),
+                 duration_ms = $3,
+                 last_heartbeat_at = now(),
+                 failure_code = NULL,
+                 failure_reason = NULL,
+                 updated_at = now()
+             WHERE id = $1 AND status = 'processing' AND worker_id = $2`,
+      values: [jobId, workerId, durationMs],
+    });
     return result.rowCount === 1;
   }
 
@@ -283,17 +292,18 @@ export class PostgresCaptureJobRepository implements CaptureJobRepository {
     failureCode: string,
     failureReason: string,
   ): Promise<void> {
-    await this.pool.query(
-      `UPDATE capture_processing_jobs
-       SET status = 'queued',
-           worker_id = NULL,
-           last_heartbeat_at = now(),
-           failure_code = $3,
-           failure_reason = $4,
-           updated_at = now()
-       WHERE id = $1 AND status = 'processing' AND worker_id = $2`,
-      [jobId, workerId, failureCode.slice(0, 64), failureReason.slice(0, 500)],
-    );
+    await this.pool.query({
+      name: "worker_job_mark_retry",
+      text: `UPDATE capture_processing_jobs
+             SET status = 'queued',
+                 worker_id = NULL,
+                 last_heartbeat_at = now(),
+                 failure_code = $3,
+                 failure_reason = $4,
+                 updated_at = now()
+             WHERE id = $1 AND status = 'processing' AND worker_id = $2`,
+      values: [jobId, workerId, failureCode.slice(0, 64), failureReason.slice(0, 500)],
+    });
   }
 
   async markFailed(
@@ -303,18 +313,19 @@ export class PostgresCaptureJobRepository implements CaptureJobRepository {
     failureCode: string,
     failureReason: string,
   ): Promise<boolean> {
-    const result = await this.pool.query(
-      `UPDATE capture_processing_jobs
-       SET status = 'failed',
-           finished_at = now(),
-           duration_ms = $3,
-           last_heartbeat_at = now(),
-           failure_code = $4,
-           failure_reason = $5,
-           updated_at = now()
-       WHERE id = $1 AND status = 'processing' AND worker_id = $2`,
-      [jobId, workerId, durationMs, failureCode.slice(0, 64), failureReason.slice(0, 500)],
-    );
+    const result = await this.pool.query({
+      name: "worker_job_mark_failed",
+      text: `UPDATE capture_processing_jobs
+             SET status = 'failed',
+                 finished_at = now(),
+                 duration_ms = $3,
+                 last_heartbeat_at = now(),
+                 failure_code = $4,
+                 failure_reason = $5,
+                 updated_at = now()
+             WHERE id = $1 AND status = 'processing' AND worker_id = $2`,
+      values: [jobId, workerId, durationMs, failureCode.slice(0, 64), failureReason.slice(0, 500)],
+    });
     return result.rowCount === 1;
   }
 }

@@ -48,17 +48,22 @@ export function LoginView({
           value={password}
           onChange={(e) => onChangePassword(e.target.value)}
         />
-        <label htmlFor="totpCode">Código do autenticador</label>
+        <label htmlFor="totpCode">Código do autenticador (6 dígitos)</label>
         <input
           id="totpCode"
           inputMode="numeric"
           autoComplete="one-time-code"
+          placeholder="000000"
           pattern="[0-9]{6}"
-          maxLength={6}
+          minLength={6}
+          aria-describedby="totpCodeHint"
           required
           value={totpCode}
-          onChange={(e) => onChangeTotpCode(e.target.value.replace(/\D/g, ""))}
+          onChange={(e) => onChangeTotpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
         />
+        <small id="totpCodeHint">
+          Digite ou cole os 6 dígitos gerados no app autenticador (não use a chave Base32).
+        </small>
         {error && (
           <p className="error" role="alert">
             {error}

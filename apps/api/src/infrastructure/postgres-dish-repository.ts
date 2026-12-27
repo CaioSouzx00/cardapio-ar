@@ -34,17 +34,19 @@ function map(row: Row): Dish {
 export class PostgresDishRepository implements DishRepository {
   constructor(private readonly pool: Pool) {}
   async list(restaurantId: string, activeOnly: boolean, category?: DishCategory): Promise<Dish[]> {
-    const result = await this.pool.query<Row>(
-      `SELECT ${columns} FROM dishes WHERE restaurant_id = $1 AND ($2::boolean = FALSE OR active = TRUE) AND ($3::text IS NULL OR category = $3) ORDER BY category, sort_order, created_at, id`,
-      [restaurantId, activeOnly, category ?? null],
-    );
+    const result = await this.pool.query<Row>({
+      name: "dish_list_by_restaurant",
+      text: `SELECT ${columns} FROM dishes WHERE restaurant_id = $1 AND ($2::boolean = FALSE OR active = TRUE) AND ($3::text IS NULL OR category = $3) ORDER BY category, sort_order, created_at, id`,
+      values: [restaurantId, activeOnly, category ?? null],
+    });
     return result.rows.map(map);
   }
   async findById(restaurantId: string, id: string): Promise<Dish | null> {
-    const result = await this.pool.query<Row>(
-      `SELECT ${columns} FROM dishes WHERE restaurant_id = $1 AND id = $2`,
-      [restaurantId, id],
-    );
+    const result = await this.pool.query<Row>({
+      name: "dish_find_by_id",
+      text: `SELECT ${columns} FROM dishes WHERE restaurant_id = $1 AND id = $2`,
+      values: [restaurantId, id],
+    });
     return result.rows[0] ? map(result.rows[0]) : null;
   }
   async create(restaurantId: string, input: DishInput): Promise<Dish> {
