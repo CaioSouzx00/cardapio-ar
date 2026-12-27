@@ -2,8 +2,10 @@ import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   CAPTURE_PROTOCOL_VERSION,
   evaluateCaptureProtocol,
@@ -70,7 +72,9 @@ export function resolveDefaultGlbToolsCommand(workerPackageRoot: string): string
   }
   const sourceCli = path.join(workerPackageRoot, "src", "infrastructure", "glb-tools-cli.ts");
   if (existsSync(sourceCli)) {
-    return [process.execPath, "--import", "tsx", sourceCli];
+    const req = createRequire(path.join(workerPackageRoot, "package.json"));
+    const tsxLoaderUrl = pathToFileURL(req.resolve("tsx")).href;
+    return [process.execPath, "--import", tsxLoaderUrl, sourceCli];
   }
   return null;
 }
