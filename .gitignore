@@ -6,6 +6,11 @@ coverage/
 !.env.example
 .pnpm-store/
 .corepack/
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.egg-info/
 apps/api/storage/
 *.log
 .DS_Store

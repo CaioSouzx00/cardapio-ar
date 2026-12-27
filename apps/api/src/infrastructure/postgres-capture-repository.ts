@@ -8,11 +8,13 @@ import {
   evaluateCaptureProtocol,
 } from "@cardapio/contracts";
 import type {
+  CaptureModelArtifact,
   CaptureProcessingJob,
   CaptureRepository,
   DeletePhotoResult,
   DishCapture,
   DishCapturePhoto,
+  ReprocessCaptureResult,
   SubmitCaptureResult,
   UpsertCapturePhotoRecord,
   UpsertPhotoResult,
@@ -20,14 +22,17 @@ import type {
 import {
   CAPTURE_COLUMNS,
   JOB_COLUMNS,
+  MODEL_ARTIFACT_COLUMNS,
   OUTBOX_COLUMNS,
   PHOTO_COLUMNS,
   mapCaptureRow,
   mapJobRow,
+  mapModelArtifactRow,
   mapOutboxRow,
   mapPhotoRow,
   type CaptureRow,
   type JobRow,
+  type ModelArtifactRow,
   type OutboxRow,
   type PhotoRow,
 } from "./capture-row-mapper.js";
@@ -77,16 +82,31 @@ export class PostgresCaptureRepository implements CaptureRepository {
     return result.rows.map(mapPhotoRow);
   }
 
+  private async loadLatestModelArtifact(
+    client: Pool | PoolClient,
+    restaurantId: string,
+    captureId: string,
+  ): Promise<CaptureModelArtifact | null> {
+    const result = await client.query<ModelArtifactRow>(
+      `SELECT ${MODEL_ARTIFACT_COLUMNS} FROM capture_model_artifacts WHERE restaurant_id = $1 AND capture_id = $2 ORDER BY artifact_version DESC LIMIT 1`,
+      [restaurantId, captureId],
+    );
+    return result.rows[0] ? mapModelArtifactRow(result.rows[0]) : null;
+  }
+
   private async loadJob(
     client: Pool | PoolClient,
     restaurantId: string,
     captureId: string,
   ): Promise<CaptureProcessingJob | null> {
-    const result = await client.query<JobRow>(
-      `SELECT ${JOB_COLUMNS} FROM capture_processing_jobs WHERE restaurant_id = $1 AND capture_id = $2`,
-      [restaurantId, captureId],
-    );
-    return result.rows[0] ? mapJobRow(result.rows[0]) : null;
+    const [result, artifact] = await Promise.all([
+      client.query<JobRow>(
+        `SELECT ${JOB_COLUMNS} FROM capture_processing_jobs WHERE restaurant_id = $1 AND capture_id = $2`,
+        [restaurantId, captureId],
+      ),
+      this.loadLatestModelArtifact(client, restaurantId, captureId),
+    ]);
+    return result.rows[0] ? mapJobRow(result.rows[0], artifact) : null;
   }
 
   private async ensureJobAndOutboxInTransaction(
@@ -109,11 +129,14 @@ export class PostgresCaptureRepository implements CaptureRepository {
       ],
     );
 
-    const jobResult = await client.query<JobRow>(
-      `SELECT ${JOB_COLUMNS} FROM capture_processing_jobs WHERE restaurant_id = $1 AND capture_id = $2`,
-      [captureRow.restaurant_id, captureRow.id],
-    );
-    const job = mapJobRow(jobResult.rows[0]!);
+    const [jobResult, artifact] = await Promise.all([
+      client.query<JobRow>(
+        `SELECT ${JOB_COLUMNS} FROM capture_processing_jobs WHERE restaurant_id = $1 AND capture_id = $2`,
+        [captureRow.restaurant_id, captureRow.id],
+      ),
+      this.loadLatestModelArtifact(client, captureRow.restaurant_id, captureRow.id),
+    ]);
+    const job = mapJobRow(jobResult.rows[0]!, artifact);
 
     const payload = captureProcessingJobPayloadSchema.parse({
       jobId: job.id,
@@ -163,13 +186,17 @@ export class PostgresCaptureRepository implements CaptureRepository {
     );
     if (capturesResult.rows.length === 0) return [];
 
-    const [photosResult, jobsResult] = await Promise.all([
+    const [photosResult, jobsResult, artifactsResult] = await Promise.all([
       this.pool.query<PhotoRow>(
         `SELECT ${PHOTO_COLUMNS} FROM dish_capture_photos WHERE restaurant_id = $1 AND dish_id = $2 ORDER BY angle_group, slot_index, created_at`,
         [restaurantId, dishId],
       ),
       this.pool.query<JobRow>(
         `SELECT ${JOB_COLUMNS} FROM capture_processing_jobs WHERE restaurant_id = $1 AND dish_id = $2`,
+        [restaurantId, dishId],
+      ),
+      this.pool.query<ModelArtifactRow>(
+        `SELECT DISTINCT ON (capture_id) ${MODEL_ARTIFACT_COLUMNS} FROM capture_model_artifacts WHERE restaurant_id = $1 AND dish_id = $2 ORDER BY capture_id, artifact_version DESC`,
         [restaurantId, dishId],
       ),
     ]);
@@ -181,9 +208,17 @@ export class PostgresCaptureRepository implements CaptureRepository {
       photosByCapture.set(row.capture_id, list);
     }
 
+    const artifactsByCapture = new Map<string, CaptureModelArtifact>();
+    for (const row of artifactsResult.rows) {
+      artifactsByCapture.set(row.capture_id, mapModelArtifactRow(row));
+    }
+
     const jobsByCapture = new Map<string, CaptureProcessingJob>();
     for (const row of jobsResult.rows) {
-      jobsByCapture.set(row.capture_id, mapJobRow(row));
+      jobsByCapture.set(
+        row.capture_id,
+        mapJobRow(row, artifactsByCapture.get(row.capture_id) ?? null),
+      );
     }
 
     return capturesResult.rows.map((row) =>
@@ -218,7 +253,21 @@ export class PostgresCaptureRepository implements CaptureRepository {
       `SELECT ${JOB_COLUMNS} FROM capture_processing_jobs WHERE restaurant_id = $1 AND dish_id = $2 AND capture_id = $3`,
       [restaurantId, dishId, captureId],
     );
-    return result.rows[0] ? mapJobRow(result.rows[0]) : null;
+    if (!result.rows[0]) return null;
+    const artifact = await this.loadLatestModelArtifact(this.pool, restaurantId, captureId);
+    return mapJobRow(result.rows[0], artifact);
+  }
+
+  async findModelArtifact(
+    restaurantId: string,
+    dishId: string,
+    captureId: string,
+  ): Promise<CaptureModelArtifact | null> {
+    const result = await this.pool.query<ModelArtifactRow>(
+      `SELECT ${MODEL_ARTIFACT_COLUMNS} FROM capture_model_artifacts WHERE restaurant_id = $1 AND dish_id = $2 AND capture_id = $3 ORDER BY artifact_version DESC LIMIT 1`,
+      [restaurantId, dishId, captureId],
+    );
+    return result.rows[0] ? mapModelArtifactRow(result.rows[0]) : null;
   }
 
   async createOrResumeDraft(
@@ -406,6 +455,103 @@ export class PostgresCaptureRepository implements CaptureRepository {
           capture: mapCaptureRow(submittedRow, photos, job),
           outboxEvent,
           created: true,
+        },
+      };
+    });
+  }
+
+  async reprocessCapture(
+    restaurantId: string,
+    dishId: string,
+    captureId: string,
+  ): Promise<ReprocessCaptureResult> {
+    return this.withTransaction<ReprocessCaptureResult>(async (client) => {
+      const captureRow = await this.lockCaptureForUpdate(client, restaurantId, dishId, captureId);
+      if (!captureRow) return { commit: false, value: { kind: "not_found" } };
+      if (captureRow.status !== "submitted")
+        return { commit: false, value: { kind: "not_submitted" } };
+
+      const existingJobResult = await client.query<JobRow>(
+        `SELECT ${JOB_COLUMNS} FROM capture_processing_jobs WHERE restaurant_id = $1 AND capture_id = $2 FOR UPDATE`,
+        [restaurantId, captureId],
+      );
+      const existingJob = existingJobResult.rows[0];
+      if (existingJob && (existingJob.status === "queued" || existingJob.status === "processing")) {
+        return { commit: false, value: { kind: "in_progress" } };
+      }
+
+      let jobRow: JobRow;
+      if (existingJob) {
+        const updatedJobResult = await client.query<JobRow>(
+          `UPDATE capture_processing_jobs
+           SET status = 'queued',
+               attempt_count = 0,
+               worker_id = NULL,
+               queued_at = now(),
+               started_at = NULL,
+               last_heartbeat_at = NULL,
+               finished_at = NULL,
+               duration_ms = NULL,
+               failure_code = NULL,
+               failure_reason = NULL,
+               updated_at = now()
+           WHERE id = $1
+           RETURNING ${JOB_COLUMNS}`,
+          [existingJob.id],
+        );
+        jobRow = updatedJobResult.rows[0]!;
+      } else {
+        const inserted = await client.query<JobRow>(
+          `INSERT INTO capture_processing_jobs (
+             restaurant_id, dish_id, capture_id, status, attempt_count, max_attempts
+           ) VALUES ($1, $2, $3, 'queued', 0, $4)
+           RETURNING ${JOB_COLUMNS}`,
+          [restaurantId, dishId, captureId, CAPTURE_JOB_DEFAULT_MAX_ATTEMPTS],
+        );
+        jobRow = inserted.rows[0]!;
+      }
+
+      const payload = captureProcessingJobPayloadSchema.parse({
+        jobId: jobRow.id,
+        captureId: captureRow.id,
+        dishId: captureRow.dish_id,
+        restaurantId: captureRow.restaurant_id,
+        protocolVersion: captureRow.protocol_version,
+      });
+
+      const outboxResult = await client.query<OutboxRow>(
+        `INSERT INTO capture_outbox_events (
+           restaurant_id, aggregate_type, aggregate_id, event_type, payload, status, max_attempts
+         ) VALUES ($1, 'capture_processing_job', $2, $3, $4::jsonb, 'pending', $5)
+         ON CONFLICT (aggregate_id, event_type) DO UPDATE SET
+           payload = EXCLUDED.payload,
+           status = 'pending',
+           attempts = 0,
+           next_attempt_at = now(),
+           published_at = NULL,
+           last_error = NULL,
+           updated_at = now()
+         RETURNING ${OUTBOX_COLUMNS}`,
+        [
+          restaurantId,
+          jobRow.id,
+          CAPTURE_OUTBOX_EVENT_TYPE,
+          JSON.stringify(payload),
+          CAPTURE_OUTBOX_DEFAULT_MAX_ATTEMPTS,
+        ],
+      );
+
+      const [photos, artifact] = await Promise.all([
+        this.loadPhotos(client, restaurantId, captureId),
+        this.loadLatestModelArtifact(client, restaurantId, captureId),
+      ]);
+
+      return {
+        commit: true,
+        value: {
+          kind: "requeued",
+          capture: mapCaptureRow(captureRow, photos, mapJobRow(jobRow, artifact)),
+          outboxEvent: mapOutboxRow(outboxResult.rows[0]!),
         },
       };
     });

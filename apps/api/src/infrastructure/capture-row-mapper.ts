@@ -1,6 +1,12 @@
 import {
   CAPTURE_OUTBOX_EVENT_TYPE,
   captureProcessingJobPayloadSchema,
+  modelCompressionSchema,
+  modelDimensionsSchema,
+  modelQualityMetricsSchema,
+  modelValidationReportSchema,
+  pipelineConfigSnapshotSchema,
+  toolVersionsRecordSchema,
   type AllowedCaptureMimeType,
   type CaptureAngleGroup,
   type CaptureOrientation,
@@ -8,8 +14,11 @@ import {
   type CaptureSource,
   type CaptureStatus,
   type CAPTURE_PROTOCOL_VERSION,
+  type MODEL_ARTIFACT_FORMAT,
+  type ModelValidationStatus,
 } from "@cardapio/contracts";
 import type {
+  CaptureModelArtifact,
   CaptureOutboxEvent,
   CaptureProcessingJob,
   DishCapture,
@@ -71,6 +80,35 @@ export type JobRow = {
   updated_at: Date;
 };
 
+export type ModelArtifactRow = {
+  id: string;
+  restaurant_id: string;
+  dish_id: string;
+  capture_id: string;
+  job_id: string;
+  artifact_version: number;
+  format: typeof MODEL_ARTIFACT_FORMAT;
+  storage_key: string;
+  sha256_hex: string;
+  byte_size: number;
+  triangle_count: number;
+  vertex_count: number;
+  texture_count: number;
+  pipeline_version: string;
+  engine: string;
+  engine_version: string;
+  tool_versions: unknown;
+  pipeline_config: unknown;
+  dimensions: unknown;
+  compression: unknown;
+  quality_metrics: unknown;
+  validation_status: ModelValidationStatus;
+  validation_report: unknown;
+  eligible_for_publish: boolean;
+  published_at: Date | null;
+  created_at: Date;
+};
+
 export type OutboxRow = {
   id: string;
   restaurant_id: string;
@@ -89,6 +127,9 @@ export const PHOTO_COLUMNS =
 
 export const JOB_COLUMNS =
   "id, restaurant_id, dish_id, capture_id, status, attempt_count, max_attempts, worker_id, queued_at, started_at, last_heartbeat_at, finished_at, duration_ms, failure_code, failure_reason, created_at, updated_at";
+
+export const MODEL_ARTIFACT_COLUMNS =
+  "id, restaurant_id, dish_id, capture_id, job_id, artifact_version, format, storage_key, sha256_hex, byte_size, triangle_count, vertex_count, texture_count, pipeline_version, engine, engine_version, tool_versions, pipeline_config, dimensions, compression, quality_metrics, validation_status, validation_report, eligible_for_publish, published_at, created_at";
 
 export const OUTBOX_COLUMNS =
   "id, restaurant_id, aggregate_id, event_type, payload, attempts, max_attempts";
@@ -118,7 +159,41 @@ export function mapPhotoRow(row: PhotoRow): DishCapturePhoto {
   };
 }
 
-export function mapJobRow(row: JobRow): CaptureProcessingJob {
+export function mapModelArtifactRow(row: ModelArtifactRow): CaptureModelArtifact {
+  return {
+    id: row.id,
+    restaurantId: row.restaurant_id,
+    dishId: row.dish_id,
+    captureId: row.capture_id,
+    jobId: row.job_id,
+    artifactVersion: row.artifact_version,
+    format: row.format,
+    storageKey: row.storage_key,
+    sha256Hex: row.sha256_hex,
+    byteSize: row.byte_size,
+    triangleCount: row.triangle_count,
+    vertexCount: row.vertex_count,
+    textureCount: row.texture_count,
+    pipelineVersion: row.pipeline_version,
+    engine: row.engine,
+    engineVersion: row.engine_version,
+    toolVersions: toolVersionsRecordSchema.parse(row.tool_versions),
+    pipelineConfig: pipelineConfigSnapshotSchema.parse(row.pipeline_config),
+    dimensions: modelDimensionsSchema.parse(row.dimensions),
+    compression: modelCompressionSchema.parse(row.compression),
+    qualityMetrics: modelQualityMetricsSchema.parse(row.quality_metrics),
+    validationStatus: row.validation_status,
+    validationReport: modelValidationReportSchema.parse(row.validation_report),
+    eligibleForPublish: row.eligible_for_publish,
+    publishedAt: row.published_at,
+    createdAt: row.created_at,
+  };
+}
+
+export function mapJobRow(
+  row: JobRow,
+  modelArtifact: CaptureModelArtifact | null = null,
+): CaptureProcessingJob {
   return {
     id: row.id,
     restaurantId: row.restaurant_id,
@@ -137,6 +212,7 @@ export function mapJobRow(row: JobRow): CaptureProcessingJob {
     failureReason: row.failure_reason,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    modelArtifact,
   };
 }
 

@@ -1,9 +1,39 @@
 import {
   evaluateCaptureProtocol,
+  type CaptureModelArtifactDto,
   type CaptureProcessingJobDto,
   type CaptureSessionDto,
 } from "@cardapio/contracts";
-import type { CaptureProcessingJob, DishCapture } from "../domain/capture.js";
+import type { CaptureModelArtifact, CaptureProcessingJob, DishCapture } from "../domain/capture.js";
+
+export function toCaptureModelArtifactDto(artifact: CaptureModelArtifact): CaptureModelArtifactDto {
+  return {
+    id: artifact.id,
+    captureId: artifact.captureId,
+    dishId: artifact.dishId,
+    jobId: artifact.jobId,
+    artifactVersion: artifact.artifactVersion,
+    format: artifact.format,
+    sha256Hex: artifact.sha256Hex,
+    byteSize: artifact.byteSize,
+    triangleCount: artifact.triangleCount,
+    vertexCount: artifact.vertexCount,
+    textureCount: artifact.textureCount,
+    pipelineVersion: artifact.pipelineVersion,
+    engine: artifact.engine,
+    engineVersion: artifact.engineVersion,
+    toolVersions: artifact.toolVersions,
+    dimensions: artifact.dimensions,
+    compression: artifact.compression,
+    qualityMetrics: artifact.qualityMetrics,
+    validationStatus: artifact.validationStatus,
+    validationReport: artifact.validationReport,
+    eligibleForPublish: artifact.eligibleForPublish,
+    publishedAt: artifact.publishedAt ? artifact.publishedAt.toISOString() : null,
+    downloadUrl: `/api/admin/dishes/${encodeURIComponent(artifact.dishId)}/captures/${encodeURIComponent(artifact.captureId)}/model`,
+    createdAt: artifact.createdAt.toISOString(),
+  };
+}
 
 export function toCaptureProcessingJobDto(job: CaptureProcessingJob): CaptureProcessingJobDto {
   return {
@@ -21,6 +51,7 @@ export function toCaptureProcessingJobDto(job: CaptureProcessingJob): CapturePro
     failureCode: job.failureCode,
     failureReason: job.failureReason,
     updatedAt: job.updatedAt.toISOString(),
+    modelArtifact: job.modelArtifact ? toCaptureModelArtifactDto(job.modelArtifact) : null,
   };
 }
 

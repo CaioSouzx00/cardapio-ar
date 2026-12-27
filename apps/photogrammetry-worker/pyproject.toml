@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cardapio-photogrammetry-worker"
+version = "1.0.0"
+description = "Isolated Python worker pipeline for food photogrammetry, mesh optimization, and GLB validation."
+readme = "README.md"
+requires-python = ">=3.11,<3.15"
+dependencies = [
+  "numpy>=1.26,<2.5",
+  "pillow>=10.0,<14.0",
+  "trimesh>=4.0,<6.0",
+  "fast-simplification>=0.1.7,<0.3",
+  "xatlas>=0.0.9,<0.1",
+  "pygltflib>=1.16,<2.0",
+  "scipy>=1.13,<1.18",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0,<10.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

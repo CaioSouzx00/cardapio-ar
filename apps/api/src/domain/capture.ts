@@ -9,6 +9,13 @@ import type {
   CaptureSource,
   CaptureStatus,
   CaptureValidationResult,
+  MODEL_ARTIFACT_FORMAT,
+  ModelCompressionInfo,
+  ModelDimensions,
+  ModelQualityMetrics,
+  ModelValidationReport,
+  ModelValidationStatus,
+  PipelineConfigSnapshot,
 } from "@cardapio/contracts";
 
 export type DishCapturePhoto = {
@@ -34,6 +41,35 @@ export type DishCapturePhoto = {
   updatedAt: Date;
 };
 
+export type CaptureModelArtifact = {
+  id: string;
+  restaurantId: string;
+  dishId: string;
+  captureId: string;
+  jobId: string;
+  artifactVersion: number;
+  format: typeof MODEL_ARTIFACT_FORMAT;
+  storageKey: string;
+  sha256Hex: string;
+  byteSize: number;
+  triangleCount: number;
+  vertexCount: number;
+  textureCount: number;
+  pipelineVersion: string;
+  engine: string;
+  engineVersion: string;
+  toolVersions: Record<string, string>;
+  pipelineConfig: PipelineConfigSnapshot;
+  dimensions: ModelDimensions;
+  compression: ModelCompressionInfo;
+  qualityMetrics: ModelQualityMetrics;
+  validationStatus: ModelValidationStatus;
+  validationReport: ModelValidationReport;
+  eligibleForPublish: boolean;
+  publishedAt: Date | null;
+  createdAt: Date;
+};
+
 export type CaptureProcessingJob = {
   id: string;
   restaurantId: string;
@@ -52,6 +88,7 @@ export type CaptureProcessingJob = {
   failureReason: string | null;
   createdAt: Date;
   updatedAt: Date;
+  modelArtifact: CaptureModelArtifact | null;
 };
 
 export type CaptureOutboxEvent = {
@@ -120,6 +157,16 @@ export type SubmitCaptureResult =
   | { kind: "locked" }
   | { kind: "incomplete"; validation: CaptureValidationResult };
 
+export type ReprocessCaptureResult =
+  | {
+      kind: "requeued";
+      capture: DishCapture;
+      outboxEvent: CaptureOutboxEvent;
+    }
+  | { kind: "not_found" }
+  | { kind: "not_submitted" }
+  | { kind: "in_progress" };
+
 export interface CaptureRepository {
   dishExists(restaurantId: string, dishId: string): Promise<boolean>;
   listByDish(restaurantId: string, dishId: string): Promise<DishCapture[]>;
@@ -129,6 +176,11 @@ export interface CaptureRepository {
     dishId: string,
     captureId: string,
   ): Promise<CaptureProcessingJob | null>;
+  findModelArtifact(
+    restaurantId: string,
+    dishId: string,
+    captureId: string,
+  ): Promise<CaptureModelArtifact | null>;
   createOrResumeDraft(
     restaurantId: string,
     dishId: string,
@@ -146,6 +198,11 @@ export interface CaptureRepository {
     dishId: string,
     captureId: string,
   ): Promise<SubmitCaptureResult>;
+  reprocessCapture(
+    restaurantId: string,
+    dishId: string,
+    captureId: string,
+  ): Promise<ReprocessCaptureResult>;
   findPhoto(
     restaurantId: string,
     dishId: string,
@@ -164,12 +221,18 @@ export interface PhotoStorage {
   remove(storageKey: string): Promise<void>;
 }
 
+export interface ModelArtifactStorage {
+  read(storageKey: string): Promise<Buffer | null>;
+}
+
 export class CaptureDomainError extends Error {
   constructor(
     public readonly code:
       | "dish_not_found"
       | "capture_not_found"
       | "capture_locked"
+      | "capture_not_submitted"
+      | "processing_in_progress"
       | "capture_incomplete"
       | "invalid_image"
       | "insufficient_resolution"

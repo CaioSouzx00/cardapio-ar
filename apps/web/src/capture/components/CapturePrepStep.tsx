@@ -12,6 +12,7 @@ type CapturePrepStepProps = {
   photoCount: number;
   submittedHistory: CaptureSessionDto[];
   onRefreshJobs: () => void;
+  onReprocessCapture: (captureId: string) => void;
   onStartCamera: () => void;
   onGoToReview: () => void;
 };
@@ -22,6 +23,7 @@ export function CapturePrepStep({
   photoCount,
   submittedHistory,
   onRefreshJobs,
+  onReprocessCapture,
   onStartCamera,
   onGoToReview,
 }: CapturePrepStepProps) {
@@ -130,7 +132,11 @@ export function CapturePrepStep({
                   </span>
                   <strong>{item.photos.length} fotos válidas</strong>
                 </div>
-                <CaptureJobStatusCard job={item.processingJob} onRefresh={onRefreshJobs} />
+                <CaptureJobStatusCard
+                  job={item.processingJob}
+                  onRefresh={onRefreshJobs}
+                  onReprocess={() => onReprocessCapture(item.id)}
+                />
               </li>
             ))}
           </ul>

@@ -448,6 +448,52 @@ button:disabled {
   background: #a12222;
   color: #fff;
 }
+.model-artifact-summary {
+  display: grid;
+  gap: 0.5rem;
+  padding-top: 0.4rem;
+  border-top: 1px solid #dce4dc;
+}
+.model-artifact-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  font-size: 0.85rem;
+  color: #2b3b30;
+}
+.model-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.model-badge {
+  display: inline-block;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: #e2ede5;
+  color: #1c4429;
+}
+.model-viewer-panel {
+  border: 1px solid #cfdcd1;
+  border-radius: 0.65rem;
+  overflow: hidden;
+  background: #f6f8f6;
+}
+.model-viewer-canvas {
+  width: 100%;
+  min-height: 260px;
+}
+.button-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.55rem 0.9rem;
+  border-radius: 0.55rem;
+  text-decoration: none;
+  font-weight: 600;
+}
 .job-status-error {
   margin: 0;
   color: #a12222;

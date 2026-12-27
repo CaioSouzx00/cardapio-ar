@@ -3,6 +3,11 @@ import type {
   CaptureAngleGroup,
   CaptureProcessingJobPayload,
   CaptureProcessingStatus,
+  ModelCompressionInfo,
+  ModelDimensions,
+  ModelQualityMetrics,
+  ModelValidationReport,
+  PipelineConfigSnapshot,
 } from "@cardapio/contracts";
 
 export type PendingOutboxEvent = {
@@ -25,6 +30,7 @@ export type ClaimedCaptureJob = {
   maxAttempts: number;
   workerId: string;
   startedAt: Date;
+  nextArtifactVersion: number;
 };
 
 export type CapturePhotoInput = {
@@ -36,6 +42,26 @@ export type CapturePhotoInput = {
   byteSize: number;
   width: number;
   height: number;
+};
+
+export type CompletedModelArtifact = {
+  artifactVersion: number;
+  storageKey: string;
+  sha256Hex: string;
+  byteSize: number;
+  triangleCount: number;
+  vertexCount: number;
+  textureCount: number;
+  pipelineVersion: string;
+  engine: string;
+  engineVersion: string;
+  toolVersions: Record<string, string>;
+  pipelineConfig: PipelineConfigSnapshot;
+  dimensions: ModelDimensions;
+  compression: ModelCompressionInfo;
+  qualityMetrics: ModelQualityMetrics;
+  validationReport: ModelValidationReport;
+  eligibleForPublish: boolean;
 };
 
 export type ClaimJobResult =
@@ -90,7 +116,12 @@ export interface CaptureJobRepository {
     staleAfterMs: number;
   }): Promise<ClaimJobResult>;
   heartbeat(jobId: string, workerId: string): Promise<boolean>;
-  markSucceeded(jobId: string, workerId: string, durationMs: number): Promise<boolean>;
+  markSucceeded(
+    jobId: string,
+    workerId: string,
+    durationMs: number,
+    artifact?: CompletedModelArtifact,
+  ): Promise<boolean>;
   markRetryPending(
     jobId: string,
     workerId: string,
@@ -119,5 +150,5 @@ export interface CaptureProcessor {
     job: ClaimedCaptureJob;
     photos: readonly CapturePhotoInput[];
     signal: AbortSignal;
-  }): Promise<void>;
+  }): Promise<CompletedModelArtifact | void>;
 }
