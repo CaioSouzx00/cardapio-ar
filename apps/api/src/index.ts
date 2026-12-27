@@ -18,7 +18,14 @@ const databaseUrl = process.env.DATABASE_URL;
 const publicAppOrigin = process.env.PUBLIC_APP_ORIGIN ?? "http://localhost:5173";
 if (!databaseUrl) throw new Error("DATABASE_URL is required");
 
-const pool = new Pool({ connectionString: databaseUrl, max: 10, application_name: "cardapio-api" });
+const poolMax = Math.max(2, Math.min(20, Number(process.env.PG_POOL_MAX ?? 8) || 8));
+const pool = new Pool({
+  connectionString: databaseUrl,
+  max: poolMax,
+  idleTimeoutMillis: 30_000,
+  connectionTimeoutMillis: 5_000,
+  application_name: "cardapio-api",
+});
 const repository = new PostgresAuthRepository(pool);
 const dishRepository = new PostgresDishRepository(pool);
 const tableRepository = new PostgresTableRepository(pool);
@@ -82,6 +89,10 @@ const port = Number(process.env.API_PORT ?? 3000);
 const server = serve({ fetch: app.fetch, port }, (info) =>
   console.log(`API listening on port ${info.port}`),
 );
+if ("keepAliveTimeout" in server) {
+  server.keepAliveTimeout = 60_000;
+  server.headersTimeout = 65_000;
+}
 
 async function shutdown() {
   server.close();

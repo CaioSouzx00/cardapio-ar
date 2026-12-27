@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
 import type { AuthenticatedSession, AuthRepository, AdminUser } from "../domain/auth.js";
+import type { TableRepository } from "../domain/table.js";
 import { createApp } from "../app.js";
 import { hashPassword } from "../application/password.js";
 import {
@@ -241,5 +242,64 @@ describe("admin authentication", () => {
     const replay = await app.request("/auth/login", { method: "POST", headers, body });
     assert.equal(first.status, 200);
     assert.equal(replay.status, 401);
+  });
+
+  it("compresses large public menu responses and honors weak ETags on revalidation", async () => {
+    const token = "A".repeat(43);
+    const tableRepo: TableRepository = {
+      async list() {
+        return [];
+      },
+      async create() {
+        throw new Error("not implemented");
+      },
+      async setActive() {
+        return null;
+      },
+      async rotateToken() {
+        return null;
+      },
+      async resolve(candidate) {
+        if (candidate !== token) return null;
+        return {
+          restaurantName: "Restaurante Piloto",
+          tableName: "Mesa 01",
+          version: "2026-12-27T10:00:00.000Z",
+          dishes: Array.from({ length: 12 }, (_, idx) => ({
+            id: `00000000-0000-4000-8000-${String(idx + 1).padStart(12, "0")}`,
+            name: `Prato Especial ${idx + 1}`,
+            description: "Descrição detalhada do prato para validar compressão gzip e cache ETag.",
+            priceCents: 4500 + idx * 100,
+            category: "prato_principal" as const,
+            coverImageUrl: null,
+          })),
+        };
+      },
+    };
+
+    const app = createApp(
+      new FakeRepository(),
+      {
+        publicAppOrigin: ORIGIN,
+        secureCookies: false,
+        authEncryptionKey: AUTH_KEY,
+        trustProxy: false,
+      },
+      undefined,
+      tableRepo,
+    );
+
+    const first = await app.request(`/public/tables/${token}`, {
+      headers: { "Accept-Encoding": "gzip" },
+    });
+    assert.equal(first.status, 200);
+    assert.equal(first.headers.get("content-encoding"), "gzip");
+    const etag = first.headers.get("etag");
+    assert.ok(etag && etag.startsWith('W/"'));
+
+    const revalidated = await app.request(`/public/tables/${token}`, {
+      headers: { "Accept-Encoding": "gzip", "If-None-Match": etag },
+    });
+    assert.equal(revalidated.status, 304);
   });
 });

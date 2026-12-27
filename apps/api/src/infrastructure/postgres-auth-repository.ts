@@ -1,6 +1,8 @@
 import type { Pool } from "pg";
 import type { AuthenticatedSession, AuthRepository, AdminUser } from "../domain/auth.js";
 
+const SESSION_RENEW_THRESHOLD_MS = 60_000;
+
 export class PostgresAuthRepository implements AuthRepository {
   constructor(private readonly pool: Pool) {}
 
@@ -15,10 +17,11 @@ export class PostgresAuthRepository implements AuthRepository {
       totp_secret_nonce: Buffer;
       totp_secret_tag: Buffer;
       mfa_enabled: boolean;
-    }>(
-      "SELECT id, email, password_hash, restaurant_id, active, totp_secret_ciphertext, totp_secret_nonce, totp_secret_tag, mfa_enabled FROM admin_users WHERE email = $1",
-      [email],
-    );
+    }>({
+      name: "auth_find_user_by_email",
+      text: "SELECT id, email, password_hash, restaurant_id, active, totp_secret_ciphertext, totp_secret_nonce, totp_secret_tag, mfa_enabled FROM admin_users WHERE email = $1",
+      values: [email],
+    });
     const row = result.rows[0];
     return row &&
       row.mfa_enabled &&
@@ -98,32 +101,50 @@ export class PostgresAuthRepository implements AuthRepository {
       restaurant_id: string;
       idle_expires_at: Date;
       expires_at: Date;
-    }>(
-      `UPDATE admin_sessions s
-       SET idle_expires_at = LEAST($3, s.expires_at)
-       FROM admin_users u
-       WHERE s.user_id = u.id AND s.token_hash = $1 AND u.active = TRUE
-         AND s.revoked_at IS NULL AND s.expires_at > $2 AND s.idle_expires_at > $2
-       RETURNING s.id, s.user_id, u.email, u.restaurant_id, s.idle_expires_at, s.expires_at`,
-      [tokenHash, now, nextIdleExpiry],
-    );
+    }>({
+      name: "auth_find_active_session",
+      text: `SELECT s.id, s.user_id, u.email, u.restaurant_id, s.idle_expires_at, s.expires_at
+             FROM admin_sessions s
+             JOIN admin_users u ON u.id = s.user_id
+             WHERE s.token_hash = $1 AND u.active = TRUE
+               AND s.revoked_at IS NULL AND s.expires_at > $2 AND s.idle_expires_at > $2`,
+      values: [tokenHash, now],
+    });
     const row = result.rows[0];
-    return row
-      ? {
-          id: row.id,
-          userId: row.user_id,
-          email: row.email,
-          restaurantId: row.restaurant_id,
-          idleExpiresAt: row.idle_expires_at,
-          expiresAt: row.expires_at,
-        }
-      : null;
+    if (!row) return null;
+
+    const targetIdleExpiry = nextIdleExpiry < row.expires_at ? nextIdleExpiry : row.expires_at;
+    let effectiveIdleExpiry = row.idle_expires_at;
+
+    // Throttle sliding-window writes to at most once per minute to avoid write amplification on read/poll requests.
+    if (targetIdleExpiry.getTime() - row.idle_expires_at.getTime() >= SESSION_RENEW_THRESHOLD_MS) {
+      const renewed = await this.pool.query<{ idle_expires_at: Date }>({
+        name: "auth_renew_session_idle",
+        text: `UPDATE admin_sessions
+               SET idle_expires_at = GREATEST(idle_expires_at, LEAST($2::timestamptz, expires_at))
+               WHERE id = $1 AND revoked_at IS NULL AND expires_at > $3 AND idle_expires_at > $3
+               RETURNING idle_expires_at`,
+        values: [row.id, targetIdleExpiry, now],
+      });
+      if (renewed.rowCount !== 1) return null;
+      effectiveIdleExpiry = renewed.rows[0]!.idle_expires_at;
+    }
+
+    return {
+      id: row.id,
+      userId: row.user_id,
+      email: row.email,
+      restaurantId: row.restaurant_id,
+      idleExpiresAt: effectiveIdleExpiry,
+      expiresAt: row.expires_at,
+    };
   }
 
   async revokeSession(tokenHash: string): Promise<void> {
-    await this.pool.query(
-      "UPDATE admin_sessions SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL",
-      [tokenHash],
-    );
+    await this.pool.query({
+      name: "auth_revoke_session",
+      text: "UPDATE admin_sessions SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL",
+      values: [tokenHash],
+    });
   }
 }

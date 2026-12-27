@@ -233,6 +233,8 @@ export function createCaptureRoutes(
       c.header("Content-Type", found.photo.mimeType);
       c.header("Cache-Control", "private, no-store");
       c.header("X-Content-Type-Options", "nosniff");
-      return c.body(new Uint8Array(found.content));
+      return c.body(
+        new Uint8Array(found.content.buffer, found.content.byteOffset, found.content.byteLength),
+      );
     });
 }

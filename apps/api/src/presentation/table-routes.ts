@@ -37,7 +37,10 @@ export function createTableRoutes(
       };
       const etag = `"${createHash("sha256").update(result.version).update(JSON.stringify(payload)).digest("base64url")}"`;
       c.header("ETag", etag);
-      if (c.req.header("If-None-Match") === etag) return c.body(null, 304);
+      const ifNoneMatch = c.req.header("If-None-Match");
+      if (ifNoneMatch && ifNoneMatch.replace(/^W\//, "") === etag) {
+        return c.body(null, 304);
+      }
       return c.json(payload);
     })
     .get("/admin/tables", requireSession, async (c) => {

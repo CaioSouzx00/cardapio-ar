@@ -1,3 +1,4 @@
+import { compress } from "hono/compress";
 import { deleteCookie, getCookie } from "hono/cookie";
 import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
@@ -47,6 +48,7 @@ export function createApp(
     : "cardapio_session";
 
   app.onError(mapApiErrorToResponse);
+  app.use("*", compress());
 
   const originGuard = requireSameOriginNoStore(dependencies.publicAppOrigin);
   app.use("/auth/*", originGuard);

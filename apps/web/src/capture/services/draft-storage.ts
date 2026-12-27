@@ -73,19 +73,23 @@ export class IndexedDbCaptureDraftStore implements CaptureDraftStore {
         "readonly",
         (store) => store.get(dishId),
       );
-      return result ?? null;
+      return result ?? this.memoryFallback.get(dishId) ?? null;
     } catch {
       return this.memoryFallback.get(dishId) ?? null;
     }
   }
 
   async save(draft: CaptureDraftRecord): Promise<void> {
-    this.memoryFallback.set(draft.dishId, draft);
-    if (!this.hasIndexedDb()) return;
+    if (!this.hasIndexedDb()) {
+      this.memoryFallback.set(draft.dishId, draft);
+      return;
+    }
     try {
       await this.runTransaction("readwrite", (store) => store.put(draft));
+      // Avoid retaining large photo Blobs in JS heap when IndexedDB succeeds.
+      this.memoryFallback.delete(draft.dishId);
     } catch {
-      // Keep memory fallback when private browsing blocks IndexedDB quota.
+      this.memoryFallback.set(draft.dishId, draft);
     }
   }
 

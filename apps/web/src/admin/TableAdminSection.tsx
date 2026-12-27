@@ -1,6 +1,5 @@
 import React from "react";
 import type { TableDto } from "@cardapio/contracts";
-import QRCode from "qrcode";
 
 type TableAdminSectionProps = {
   tables: TableDto[];
@@ -22,6 +21,7 @@ export function TableAdminSection({
   const [qrById, setQrById] = React.useState<Record<string, string>>({});
 
   async function generateQr(table: TableDto) {
+    const { default: QRCode } = await import("qrcode");
     const value = await QRCode.toDataURL(table.publicUrl, {
       errorCorrectionLevel: "M",
       margin: 2,
