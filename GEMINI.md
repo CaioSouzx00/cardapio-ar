@@ -52,6 +52,7 @@ The following describes the current repository. If the code changes, inspect the
 - Application use cases live in `apps/api/src/application/`.
 - Local database infrastructure is defined in `infra/docker/docker-compose.yml`.
 - `apps/worker` is reserved for a future stage. It is not an invitation to implement a worker now.
+- CI quality gate: `.github/workflows/ci.yml` runs `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` on pull requests and pushes to `main`.
 - Current root scripts: `pnpm dev`, `pnpm build`, `pnpm typecheck`, `pnpm lint`, and `pnpm test`.
 
 Important: the current implementation uses direct, parameterized SQL through `pg`. Drizzle ORM is not part of the verified current stack. Do not introduce Drizzle, Prisma, an ORM, Redis, BullMQ, Kafka, microservices, Kubernetes, or another infrastructure component unless a task explicitly requires it and the decision is justified and approved.
@@ -212,7 +213,18 @@ Choose tests based on behavior and risk, not just line coverage.
 - Never run arbitrary install scripts or copy commands from untrusted sources without inspection.
 - Keep `pnpm-lock.yaml` consistent with package manifests. CI must continue to use `pnpm install --frozen-lockfile`.
 
-## 11. Scope control and decision making
+## 11. CI/CD quality gates
+
+GitHub Actions workflow: `.github/workflows/ci.yml`.
+
+- CI is the merge gate. Every pull request and every push to `main` must pass `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build`.
+- Agents must not merge with failing CI, skip required checks, or weaken the workflow (removing steps, raising `--max-warnings`, dropping `--frozen-lockfile`, or loosening Node/pnpm pins) just to get a green run.
+- Keep workflows free of secrets and deploy credentials. Quality-gate CI uses `permissions: contents: read` only.
+- Install with `pnpm install --frozen-lockfile`. Node.js and pnpm versions in the workflow must match `package.json` (`engines`, `packageManager`) and `.nvmrc`.
+- Continuous deployment (CD) to any environment is out of scope until explicitly tasked. Do not invent deploy pipelines, cloud targets, or release automation.
+- Local checks in §2 and the Definition of Done (§14) mirror CI; passing locally is necessary but not a substitute for the remote gate when merging.
+
+## 12. Scope control and decision making
 
 - The task description and acceptance criteria define the scope. Explicit non-goals are hard boundaries.
 - Do not implement future sprint functionality, "nice to have" features, or adjacent refactors without approval.
@@ -222,7 +234,7 @@ Choose tests based on behavior and risk, not just line coverage.
 - If repository code conflicts with an ADR, do not silently choose one. Report the discrepancy and ask which source should govern.
 - Preserve backward compatibility unless the task explicitly authorizes a breaking change.
 
-## 12. Git and change hygiene
+## 13. Git and change hygiene
 
 - Keep changes focused and reviewable.
 - Do not rewrite Git history, force-push, delete branches, change repository settings, or merge pull requests unless explicitly asked.
@@ -230,7 +242,7 @@ Choose tests based on behavior and risk, not just line coverage.
 - Use Conventional Commits, for example: `feat(api): add dish category filter`, `fix(auth): reject reused TOTP steps`, `test(web): cover login error state`, `docs: clarify local setup`.
 - Do not claim a change is ready to merge until the diff and checks have been reviewed.
 
-## 13. Definition of done
+## 14. Definition of done
 
 A task is done only when all applicable items are true:
 
@@ -240,11 +252,12 @@ A task is done only when all applicable items are true:
 - Validation, authorization, tenant isolation, and error handling are correct.
 - Relevant tests are added or updated and pass.
 - Lint, typecheck, tests, and build pass when applicable.
+- CI (`.github/workflows/ci.yml`) is green for the change when merging to `main` — do not bypass or weaken the gate.
 - Database migrations and operational documentation are included when needed.
 - No secrets, unrelated changes, debug artifacts, or unexplained TODOs remain.
 - The final response lists changed files, checks actually run, results, and known limitations.
 
-## 14. First response protocol
+## 15. First response protocol
 
 For a new coding request, do not immediately start generating files. First:
 
