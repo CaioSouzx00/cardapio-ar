@@ -99,7 +99,52 @@ Do not move SQL into route handlers or put HTTP concerns in domain/application c
 - Add indexes and constraints based on query patterns and invariants, not speculation.
 - Do not silently change data semantics or delete production data.
 
-## 5. TypeScript and code quality
+## 5. Lint, TypeScript, and design principles
+
+Every change must respect lint tooling **and** the design principles below. Principles guide design; lint enforces mechanical consistency. When they conflict in a gray area, prefer the smallest clear solution that still passes `pnpm lint` and `pnpm typecheck`.
+
+### Lint and formatting
+
+- Root lint: ESLint 9 flat config in `eslint.config.mjs` with `typescript-eslint` **recommended**.
+- Command: `pnpm lint` runs `eslint . --max-warnings 0`. Treat warnings as failures; do not raise the ceiling.
+- Typecheck: `pnpm typecheck` (strict TypeScript via `tsconfig.base.json`). Lint does not replace typecheck.
+- Respect `.editorconfig` for indentation and end-of-line. Match the style of the file you touch.
+- Do not disable ESLint rules (`eslint-disable`, `eslint-disable-next-line`) unless there is no safer alternative. If unavoidable: scope to one line, name the rule, and leave a one-line reason.
+- Do not reformat unrelated files, churn imports wholesale, or introduce Prettier/Biome/another formatter without an explicit approved task.
+- Before marking work done, run lint on the changed packages (or the whole workspace when the change crosses packages).
+
+### SOLID
+
+Apply SOLID in a pragmatic way that fits this modular monolith — not as an excuse for extra frameworks or layers.
+
+- **S — Single Responsibility:** one module/function/use case owns one reason to change. Keep HTTP in `app.ts`, business rules in domain/application, SQL in infrastructure. Split a file when it mixes unrelated concerns; do not split merely to shrink line count.
+- **O — Open/Closed:** prefer extending behavior via new use cases, adapters, or discriminated union variants over editing every call site. Do not invent plugin systems or event buses for a single feature.
+- **L — Liskov Substitution:** implementations of domain repository interfaces must honor the interface contract (including errors and nullability). Do not weaken guarantees in infrastructure adapters.
+- **I — Interface Segregation:** keep repository and port interfaces narrow. Prefer small focused interfaces over a god-repository that every use case depends on.
+- **D — Dependency Inversion:** application and domain depend on abstractions (interfaces), not on `pg`, Hono, or filesystem details. Wire concrete adapters at the composition root (`app.ts` / bootstrap), not inside use cases.
+
+### KISS (Keep It Simple, Stupid)
+
+- Choose the simplest design that meets the acceptance criteria and security rules.
+- Prefer straightforward control flow over clever abstractions, metaprogramming, or deep inheritance.
+- Prefer a few clear functions over a miniature framework.
+- If two designs both work, pick the one a teammate can understand in one pass.
+- Complexity must pay rent: justify every new layer, generic, or indirection with a concrete current need.
+
+### DRY (Don't Repeat Yourself)
+
+- Share logic when duplication would force the same business rule or contract to be updated in multiple places (especially Zod schemas in `packages/contracts` and domain invariants).
+- Do **not** DRY by creating premature shared helpers from two similar-looking blocks that may diverge ("wrong abstraction"). Duplication is cheaper than a bad shared API.
+- Never duplicate API types on the web client — consume `packages/contracts` and the Hono RPC client.
+- Extract a helper only after the third clear repetition or when a single source of truth is a security/correctness requirement.
+
+### YAGNI (You Aren't Gonna Need It)
+
+- Do not build for hypothetical future sprints, unused configuration knobs, or speculative worker/queue infrastructure.
+- Do not add feature flags, caching, or background jobs "just in case".
+- Implement only what the current issue's acceptance criteria require.
+
+### TypeScript and code quality
 
 - Keep strict TypeScript. Avoid `any`, `@ts-ignore`, broad type assertions, and non-null assertions. If an escape hatch is unavoidable, isolate it, document why, and validate the invariant.
 - Prefer explicit domain names and small functions with one clear responsibility.
@@ -109,6 +154,7 @@ Do not move SQL into route handlers or put HTTP concerns in domain/application c
 - Avoid speculative generalization, premature optimization, deeply nested conditionals, giant files, and clever one-liners.
 - Follow the formatting and import conventions of the relevant package. Do not reformat unrelated files.
 - Use English for identifiers, code comments, technical documentation, and commit messages. Keep existing Portuguese domain values and user-facing copy unless a task explicitly calls for changing them.
+- Leave the codebase a little cleaner than you found it (Boy Scout Rule) — only within the files you already need to touch for the task.
 
 ## 6. API, validation, and error handling
 
@@ -189,7 +235,8 @@ Choose tests based on behavior and risk, not just line coverage.
 A task is done only when all applicable items are true:
 
 - Acceptance criteria are met; explicit non-goals remain untouched.
-- Implementation follows the existing architecture and shared contracts.
+- Implementation follows the existing architecture, shared contracts, and the design principles in §5 (SOLID, KISS, DRY, YAGNI).
+- `pnpm lint` and `pnpm typecheck` pass for the affected scope (warnings count as failures).
 - Validation, authorization, tenant isolation, and error handling are correct.
 - Relevant tests are added or updated and pass.
 - Lint, typecheck, tests, and build pass when applicable.
