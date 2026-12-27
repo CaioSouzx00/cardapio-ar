@@ -29,13 +29,19 @@ const captureStorageDir = process.env.CAPTURE_STORAGE_DIR?.trim()
 const photoStorage = new LocalPhotoStorage(captureStorageDir);
 const publicRestaurantId = process.env.PILOT_RESTAURANT_ID;
 if (!publicRestaurantId) throw new Error("PILOT_RESTAURANT_ID is required");
-const app = createApp(repository, {
-  publicAppOrigin,
-  publicRestaurantId,
-  secureCookies: process.env.NODE_ENV === "production",
-  authEncryptionKey: encryptionKeyFromEnv(process.env.AUTH_ENCRYPTION_KEY),
-  trustProxy: process.env.TRUST_PROXY === "true",
-}, dishRepository, tableRepository, { captureRepository, photoStorage });
+const app = createApp(
+  repository,
+  {
+    publicAppOrigin,
+    publicRestaurantId,
+    secureCookies: process.env.NODE_ENV === "production",
+    authEncryptionKey: encryptionKeyFromEnv(process.env.AUTH_ENCRYPTION_KEY),
+    trustProxy: process.env.TRUST_PROXY === "true",
+  },
+  dishRepository,
+  tableRepository,
+  { captureRepository, photoStorage },
+);
 
 app.get("/health/ready", async (c) => {
   try {

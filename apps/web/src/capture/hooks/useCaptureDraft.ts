@@ -22,7 +22,8 @@ export function useCaptureDraft(
   React.useEffect(() => {
     const nextUrls: Record<string, string> = {};
     for (const [slotKey, photo] of Object.entries(photos)) {
-      if (typeof URL.createObjectURL === "function") nextUrls[slotKey] = URL.createObjectURL(photo.blob);
+      if (typeof URL.createObjectURL === "function")
+        nextUrls[slotKey] = URL.createObjectURL(photo.blob);
     }
     setThumbnailUrls(nextUrls);
     return () => {

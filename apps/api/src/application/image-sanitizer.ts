@@ -37,7 +37,11 @@ const FORMAT_SANITIZERS: Record<AllowedCaptureMimeType, FormatSanitizer> = {
 function detectMimeType(raw: Buffer): AllowedCaptureMimeType | null {
   if (raw.length >= 3 && raw[0] === 0xff && raw[1] === 0xd8 && raw[2] === 0xff) return "image/jpeg";
   if (raw.length >= 8 && raw.subarray(0, 8).equals(PNG_SIGNATURE)) return "image/png";
-  if (raw.length >= 12 && raw.subarray(0, 4).toString("ascii") === "RIFF" && raw.subarray(8, 12).toString("ascii") === "WEBP") {
+  if (
+    raw.length >= 12 &&
+    raw.subarray(0, 4).toString("ascii") === "RIFF" &&
+    raw.subarray(8, 12).toString("ascii") === "WEBP"
+  ) {
     return "image/webp";
   }
   return null;
@@ -50,7 +54,8 @@ export function sanitizeAndInspectCaptureImage(raw: Buffer): SanitizedImage {
   }
 
   const mimeType = detectMimeType(raw);
-  if (!mimeType) throw new CaptureDomainError("invalid_image", "Unsupported image binary signature");
+  if (!mimeType)
+    throw new CaptureDomainError("invalid_image", "Unsupported image binary signature");
 
   const handler = FORMAT_SANITIZERS[mimeType];
   const stripped = handler.strip(raw);

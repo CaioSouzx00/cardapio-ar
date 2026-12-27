@@ -64,8 +64,10 @@ export function CaptureReviewStep({
       <div className={`completeness-card ${validation.complete ? "ok" : "blocked"}`} role="status">
         {validation.complete ? (
           <p>
-            Todas as voltas obrigatórias foram concluídas ({validation.groupProgress.ring_low.captured}/12 baixa,{" "}
-            {validation.groupProgress.ring_high.captured}/6 elevada, {validation.groupProgress.top.captured}/2 topo).
+            Todas as voltas obrigatórias foram concluídas (
+            {validation.groupProgress.ring_low.captured}/12 baixa,{" "}
+            {validation.groupProgress.ring_high.captured}/6 elevada,{" "}
+            {validation.groupProgress.top.captured}/2 topo).
           </p>
         ) : (
           <div>
@@ -77,7 +79,8 @@ export function CaptureReviewStep({
                 if (prog.missingSlots.length === 0) return null;
                 return (
                   <li key={group}>
-                    {spec.shortLabel}: {prog.captured}/{prog.required} (faltam {prog.missingSlots.length})
+                    {spec.shortLabel}: {prog.captured}/{prog.required} (faltam{" "}
+                    {prog.missingSlots.length})
                   </li>
                 );
               })}

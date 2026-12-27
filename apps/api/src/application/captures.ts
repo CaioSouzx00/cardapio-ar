@@ -27,7 +27,11 @@ export class CaptureUseCases {
     return this.repository.listByDish(restaurantId, dishId);
   }
 
-  async createOrResumeDraft(restaurantId: string, dishId: string, userId: string): Promise<DishCapture> {
+  async createOrResumeDraft(
+    restaurantId: string,
+    dishId: string,
+    userId: string,
+  ): Promise<DishCapture> {
     const capture = await this.repository.createOrResumeDraft(restaurantId, dishId, userId);
     if (!capture) {
       throw new CaptureDomainError("dish_not_found", "Dish not found for restaurant");
@@ -52,7 +56,11 @@ export class CaptureUseCases {
       throw new CaptureDomainError("slot_mismatch", "Slot key does not match photo metadata");
     }
 
-    const existing = await this.repository.findById(input.restaurantId, input.dishId, input.captureId);
+    const existing = await this.repository.findById(
+      input.restaurantId,
+      input.dishId,
+      input.captureId,
+    );
     if (!existing) {
       throw new CaptureDomainError("capture_not_found", "Capture session not found");
     }
@@ -97,8 +105,10 @@ export class CaptureUseCases {
 
     if (result.kind !== "saved") {
       await this.storage.remove(storageKey).catch(() => undefined);
-      if (result.kind === "not_found") throw new CaptureDomainError("capture_not_found", "Capture session not found");
-      if (result.kind === "locked") throw new CaptureDomainError("capture_locked", "Submitted capture cannot be modified");
+      if (result.kind === "not_found")
+        throw new CaptureDomainError("capture_not_found", "Capture session not found");
+      if (result.kind === "locked")
+        throw new CaptureDomainError("capture_locked", "Submitted capture cannot be modified");
       throw new CaptureDomainError("slot_limit_exceeded", "Maximum photos per capture reached");
     }
 
@@ -126,7 +136,11 @@ export class CaptureUseCases {
     return result.capture;
   }
 
-  async submitCapture(restaurantId: string, dishId: string, captureId: string): Promise<DishCapture> {
+  async submitCapture(
+    restaurantId: string,
+    dishId: string,
+    captureId: string,
+  ): Promise<DishCapture> {
     const result = await this.repository.submitCapture(restaurantId, dishId, captureId);
     if (result.kind === "not_found") {
       throw new CaptureDomainError("capture_not_found", "Capture session not found");

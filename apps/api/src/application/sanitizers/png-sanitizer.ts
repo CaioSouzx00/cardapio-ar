@@ -1,7 +1,18 @@
 import { CaptureDomainError } from "../../domain/capture.js";
 
 export const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const PNG_PRESERVED_CHUNKS = new Set(["IHDR", "PLTE", "IDAT", "IEND", "tRNS", "gAMA", "cHRM", "sRGB", "iCCP", "pHYs"]);
+const PNG_PRESERVED_CHUNKS = new Set([
+  "IHDR",
+  "PLTE",
+  "IDAT",
+  "IEND",
+  "tRNS",
+  "gAMA",
+  "cHRM",
+  "sRGB",
+  "iCCP",
+  "pHYs",
+]);
 
 export function stripPngMetadata(raw: Buffer): { buffer: Buffer; width: number; height: number } {
   if (raw.length < 33 || !raw.subarray(0, 8).equals(PNG_SIGNATURE)) {
@@ -25,7 +36,8 @@ export function stripPngMetadata(raw: Buffer): { buffer: Buffer; width: number; 
     }
 
     if (type === "IHDR") {
-      if (sawIhdr || length < 13) throw new CaptureDomainError("invalid_image", "Invalid PNG IHDR chunk");
+      if (sawIhdr || length < 13)
+        throw new CaptureDomainError("invalid_image", "Invalid PNG IHDR chunk");
       width = raw.readUInt32BE(offset + 8);
       height = raw.readUInt32BE(offset + 12);
       sawIhdr = true;

@@ -30,7 +30,10 @@ export function makeSyntheticJpeg(
   const segments: Buffer[] = [Buffer.from([0xff, 0xd8])];
 
   if (options?.withGpsExif) {
-    const exifPayload = Buffer.from("Exif\0\0MM\0*\0\0\0\x08GPSLatitude=23.5505S;GPSLongitude=46.6333W", "ascii");
+    const exifPayload = Buffer.from(
+      "Exif\0\0MM\0*\0\0\0\x08GPSLatitude=23.5505S;GPSLongitude=46.6333W",
+      "ascii",
+    );
     const app1 = Buffer.alloc(4 + exifPayload.length);
     app1[0] = 0xff;
     app1[1] = 0xe1;
@@ -58,7 +61,10 @@ export function makeSyntheticJpeg(
   sof0[10] = 1;
   sof0[11] = 0x11;
   sof0[12] = 0;
-  segments.push(sof0, Buffer.from([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0xaa, 0xbb]));
+  segments.push(
+    sof0,
+    Buffer.from([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0xaa, 0xbb]),
+  );
 
   if (!options?.omitEoi) segments.push(Buffer.from([0xff, 0xd9]));
   return Buffer.concat(segments);
@@ -130,15 +136,39 @@ export class InMemoryAuthRepo implements AuthRepository {
 
   constructor(passwordHash: string) {
     const encrypted = encryptTotpSecret(TEST_TOTP_SECRET, TEST_AUTH_KEY);
-    const totp = [encrypted.nonce, encrypted.tag, encrypted.ciphertext].map((p) => p.toString("base64url")).join(".");
+    const totp = [encrypted.nonce, encrypted.tag, encrypted.ciphertext]
+      .map((p) => p.toString("base64url"))
+      .join(".");
     this.users = [
-      { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", email: "a@example.test", passwordHash, restaurantId: RESTAURANT_A, active: true, totpSecretEncrypted: totp },
-      { id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2", email: "b@example.test", passwordHash, restaurantId: RESTAURANT_B, active: true, totpSecretEncrypted: totp },
+      {
+        id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+        email: "a@example.test",
+        passwordHash,
+        restaurantId: RESTAURANT_A,
+        active: true,
+        totpSecretEncrypted: totp,
+      },
+      {
+        id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2",
+        email: "b@example.test",
+        passwordHash,
+        restaurantId: RESTAURANT_B,
+        active: true,
+        totpSecretEncrypted: totp,
+      },
     ];
   }
 
-  async findUserByEmail(email: string) { return this.users.find((u) => u.email === email) ?? null; }
-  async createSession(input: { userId: string; tokenHash: string; expiresAt: Date; idleExpiresAt: Date; totpStep: number }) {
+  async findUserByEmail(email: string) {
+    return this.users.find((u) => u.email === email) ?? null;
+  }
+  async createSession(input: {
+    userId: string;
+    tokenHash: string;
+    expiresAt: Date;
+    idleExpiresAt: Date;
+    totpStep: number;
+  }) {
     if (input.totpStep <= (this.lastTotpStep.get(input.userId) ?? -1)) return false;
     this.lastTotpStep.set(input.userId, input.totpStep);
     const user = this.users.find((u) => u.id === input.userId)!;
@@ -152,65 +182,121 @@ export class InMemoryAuthRepo implements AuthRepository {
     });
     return true;
   }
-  async findAndRenewSession(tokenHash: string) { return this.sessions.get(tokenHash) ?? null; }
-  async revokeSession(tokenHash: string) { this.sessions.delete(tokenHash); }
+  async findAndRenewSession(tokenHash: string) {
+    return this.sessions.get(tokenHash) ?? null;
+  }
+  async revokeSession(tokenHash: string) {
+    this.sessions.delete(tokenHash);
+  }
 }
 
 export class InMemoryCaptureRepo implements CaptureRepository {
-  dishes = new Map<string, string>([[DISH_A, RESTAURANT_A], [DISH_B, RESTAURANT_B]]);
+  dishes = new Map<string, string>([
+    [DISH_A, RESTAURANT_A],
+    [DISH_B, RESTAURANT_B],
+  ]);
   captures = new Map<string, DishCapture>();
   seq = 1;
 
-  async dishExists(restaurantId: string, dishId: string) { return this.dishes.get(dishId) === restaurantId; }
+  async dishExists(restaurantId: string, dishId: string) {
+    return this.dishes.get(dishId) === restaurantId;
+  }
   async listByDish(restaurantId: string, dishId: string) {
-    return [...this.captures.values()].filter((c) => c.restaurantId === restaurantId && c.dishId === dishId);
+    return [...this.captures.values()].filter(
+      (c) => c.restaurantId === restaurantId && c.dishId === dishId,
+    );
   }
   async findById(restaurantId: string, dishId: string, captureId: string) {
     const found = this.captures.get(captureId);
-    return found && found.restaurantId === restaurantId && found.dishId === dishId ? { ...found, photos: [...found.photos] } : null;
+    return found && found.restaurantId === restaurantId && found.dishId === dishId
+      ? { ...found, photos: [...found.photos] }
+      : null;
   }
   async createOrResumeDraft(restaurantId: string, dishId: string, userId: string) {
     if (this.dishes.get(dishId) !== restaurantId) return null;
-    const existing = [...this.captures.values()].find((c) => c.restaurantId === restaurantId && c.dishId === dishId && c.status === "draft");
+    const existing = [...this.captures.values()].find(
+      (c) => c.restaurantId === restaurantId && c.dishId === dishId && c.status === "draft",
+    );
     if (existing) return { ...existing, photos: [...existing.photos] };
     const now = new Date();
     const created: DishCapture = {
       id: `55555555-5555-4555-8555-${String(this.seq++).padStart(12, "0")}`,
-      restaurantId, dishId, createdByUserId: userId, status: "draft", protocolVersion: "v1", submittedAt: null, createdAt: now, updatedAt: now, photos: [],
+      restaurantId,
+      dishId,
+      createdByUserId: userId,
+      status: "draft",
+      protocolVersion: "v1",
+      submittedAt: null,
+      createdAt: now,
+      updatedAt: now,
+      photos: [],
     };
     this.captures.set(created.id, created);
     return { ...created, photos: [] };
   }
   async upsertDraftPhoto(input: UpsertCapturePhotoRecord): Promise<UpsertPhotoResult> {
     const capture = this.captures.get(input.captureId);
-    if (!capture || capture.restaurantId !== input.restaurantId || capture.dishId !== input.dishId) return { kind: "not_found" };
+    if (!capture || capture.restaurantId !== input.restaurantId || capture.dishId !== input.dishId)
+      return { kind: "not_found" };
     if (capture.status !== "draft") return { kind: "locked" };
     const idx = capture.photos.findIndex((p) => p.slotKey === input.slotKey);
     if (idx < 0 && capture.photos.length >= 36) return { kind: "limit_exceeded" };
     const replacedStorageKey = idx >= 0 ? capture.photos[idx]!.storageKey : null;
     const now = new Date();
     const photo: DishCapturePhoto = {
-      id: idx >= 0 ? capture.photos[idx]!.id : `66666666-6666-4666-8666-${String(this.seq++).padStart(12, "0")}`,
-      ...input, createdAt: idx >= 0 ? capture.photos[idx]!.createdAt : now, updatedAt: now,
+      id:
+        idx >= 0
+          ? capture.photos[idx]!.id
+          : `66666666-6666-4666-8666-${String(this.seq++).padStart(12, "0")}`,
+      ...input,
+      createdAt: idx >= 0 ? capture.photos[idx]!.createdAt : now,
+      updatedAt: now,
     };
-    if (idx >= 0) capture.photos[idx] = photo; else capture.photos.push(photo);
+    if (idx >= 0) capture.photos[idx] = photo;
+    else capture.photos.push(photo);
     capture.updatedAt = now;
-    return { kind: "saved", capture: { ...capture, photos: [...capture.photos] }, replacedStorageKey };
+    return {
+      kind: "saved",
+      capture: { ...capture, photos: [...capture.photos] },
+      replacedStorageKey,
+    };
   }
-  async deleteDraftPhoto(restaurantId: string, dishId: string, captureId: string, slotKey: string): Promise<DeletePhotoResult> {
+  async deleteDraftPhoto(
+    restaurantId: string,
+    dishId: string,
+    captureId: string,
+    slotKey: string,
+  ): Promise<DeletePhotoResult> {
     const capture = this.captures.get(captureId);
-    if (!capture || capture.restaurantId !== restaurantId || capture.dishId !== dishId) return { kind: "not_found" };
+    if (!capture || capture.restaurantId !== restaurantId || capture.dishId !== dishId)
+      return { kind: "not_found" };
     if (capture.status !== "draft") return { kind: "locked" };
     const idx = capture.photos.findIndex((p) => p.slotKey === slotKey);
     if (idx < 0) return { kind: "not_found" };
     const [removed] = capture.photos.splice(idx, 1);
-    return { kind: "deleted", capture: { ...capture, photos: [...capture.photos] }, deletedStorageKey: removed!.storageKey };
+    return {
+      kind: "deleted",
+      capture: { ...capture, photos: [...capture.photos] },
+      deletedStorageKey: removed!.storageKey,
+    };
   }
-  async submitCapture(restaurantId: string, dishId: string, captureId: string): Promise<SubmitCaptureResult> {
+  async submitCapture(
+    restaurantId: string,
+    dishId: string,
+    captureId: string,
+  ): Promise<SubmitCaptureResult> {
     const capture = this.captures.get(captureId);
-    if (!capture || capture.restaurantId !== restaurantId || capture.dishId !== dishId) return { kind: "not_found" };
+    if (!capture || capture.restaurantId !== restaurantId || capture.dishId !== dishId)
+      return { kind: "not_found" };
     if (capture.status !== "draft") return { kind: "already_submitted" };
-    const validation = evaluateCaptureProtocol(capture.photos.map((p) => ({ slotKey: p.slotKey, angleGroup: p.angleGroup, width: p.width, height: p.height })));
+    const validation = evaluateCaptureProtocol(
+      capture.photos.map((p) => ({
+        slotKey: p.slotKey,
+        angleGroup: p.angleGroup,
+        width: p.width,
+        height: p.height,
+      })),
+    );
     if (!validation.complete) return { kind: "incomplete", validation };
     capture.status = "submitted";
     capture.submittedAt = new Date();
@@ -219,17 +305,24 @@ export class InMemoryCaptureRepo implements CaptureRepository {
   async findPhoto(restaurantId: string, dishId: string, captureId: string, photoId: string) {
     const capture = this.captures.get(captureId);
     return capture && capture.restaurantId === restaurantId && capture.dishId === dishId
-      ? capture.photos.find((p) => p.id === photoId) ?? null
+      ? (capture.photos.find((p) => p.id === photoId) ?? null)
       : null;
   }
 }
 
-export async function loginTestUser(app: ReturnType<typeof createApp>, email: string): Promise<string> {
+export async function loginTestUser(
+  app: ReturnType<typeof createApp>,
+  email: string,
+): Promise<string> {
   const step = Math.floor(Date.now() / 30_000);
   const response = await app.request("/auth/login", {
     method: "POST",
     headers: { Origin: TEST_ORIGIN, "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password: TEST_PASSWORD, totpCode: totpCodeAtStep(TEST_TOTP_SECRET, step) }),
+    body: JSON.stringify({
+      email,
+      password: TEST_PASSWORD,
+      totpCode: totpCodeAtStep(TEST_TOTP_SECRET, step),
+    }),
   });
   assert.equal(response.status, 200);
   return (response.headers.get("set-cookie") ?? "").split(";")[0]!;
@@ -245,17 +338,23 @@ export function uploadSlotRequest(
   captureSource: "live_camera" | "image_capture" = "live_camera",
 ) {
   const form = new FormData();
-  form.append("file", new File([new Uint8Array(bytes)], `${slot.slotKey}.jpg`, { type: "image/jpeg" }));
-  form.append("metadata", JSON.stringify({
-    angleGroup: slot.angleGroup,
-    slotIndex: slot.slotIndex,
-    targetAngleDeg: slot.targetAngleDeg,
-    capturedAt: new Date().toISOString(),
-    captureSource,
-    clientWidth: 1280,
-    clientHeight: 720,
-    orientation: "landscape",
-  }));
+  form.append(
+    "file",
+    new File([new Uint8Array(bytes)], `${slot.slotKey}.jpg`, { type: "image/jpeg" }),
+  );
+  form.append(
+    "metadata",
+    JSON.stringify({
+      angleGroup: slot.angleGroup,
+      slotIndex: slot.slotIndex,
+      targetAngleDeg: slot.targetAngleDeg,
+      capturedAt: new Date().toISOString(),
+      captureSource,
+      clientWidth: 1280,
+      clientHeight: 720,
+      orientation: "landscape",
+    }),
+  );
   return app.request(`/admin/dishes/${dishId}/captures/${captureId}/photos/${slot.slotKey}`, {
     method: "PUT",
     headers: { Origin: TEST_ORIGIN, Cookie: cookie },

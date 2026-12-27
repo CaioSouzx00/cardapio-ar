@@ -21,7 +21,9 @@ import {
 export class PostgresCaptureRepository implements CaptureRepository {
   constructor(private readonly pool: Pool) {}
 
-  private async withTransaction<T>(fn: (client: PoolClient) => Promise<{ commit: boolean; value: T }>): Promise<T> {
+  private async withTransaction<T>(
+    fn: (client: PoolClient) => Promise<{ commit: boolean; value: T }>,
+  ): Promise<T> {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -49,7 +51,11 @@ export class PostgresCaptureRepository implements CaptureRepository {
     return result.rows[0] ?? null;
   }
 
-  private async loadPhotos(client: Pool | PoolClient, restaurantId: string, captureId: string): Promise<DishCapturePhoto[]> {
+  private async loadPhotos(
+    client: Pool | PoolClient,
+    restaurantId: string,
+    captureId: string,
+  ): Promise<DishCapturePhoto[]> {
     const result = await client.query<PhotoRow>(
       `SELECT ${PHOTO_COLUMNS} FROM dish_capture_photos WHERE restaurant_id = $1 AND capture_id = $2 ORDER BY angle_group, slot_index, created_at`,
       [restaurantId, captureId],
@@ -58,7 +64,10 @@ export class PostgresCaptureRepository implements CaptureRepository {
   }
 
   async dishExists(restaurantId: string, dishId: string): Promise<boolean> {
-    const result = await this.pool.query("SELECT 1 FROM dishes WHERE restaurant_id = $1 AND id = $2", [restaurantId, dishId]);
+    const result = await this.pool.query(
+      "SELECT 1 FROM dishes WHERE restaurant_id = $1 AND id = $2",
+      [restaurantId, dishId],
+    );
     return result.rowCount === 1;
   }
 
@@ -82,7 +91,11 @@ export class PostgresCaptureRepository implements CaptureRepository {
     return capturesResult.rows.map((row) => mapCaptureRow(row, photosByCapture.get(row.id) ?? []));
   }
 
-  async findById(restaurantId: string, dishId: string, captureId: string): Promise<DishCapture | null> {
+  async findById(
+    restaurantId: string,
+    dishId: string,
+    captureId: string,
+  ): Promise<DishCapture | null> {
     const result = await this.pool.query<CaptureRow>(
       `SELECT ${CAPTURE_COLUMNS} FROM dish_captures WHERE restaurant_id = $1 AND dish_id = $2 AND id = $3`,
       [restaurantId, dishId, captureId],
@@ -91,9 +104,16 @@ export class PostgresCaptureRepository implements CaptureRepository {
     return row ? mapCaptureRow(row, await this.loadPhotos(this.pool, restaurantId, row.id)) : null;
   }
 
-  async createOrResumeDraft(restaurantId: string, dishId: string, userId: string): Promise<DishCapture | null> {
+  async createOrResumeDraft(
+    restaurantId: string,
+    dishId: string,
+    userId: string,
+  ): Promise<DishCapture | null> {
     return this.withTransaction<DishCapture | null>(async (client) => {
-      const dish = await client.query("SELECT id FROM dishes WHERE restaurant_id = $1 AND id = $2", [restaurantId, dishId]);
+      const dish = await client.query(
+        "SELECT id FROM dishes WHERE restaurant_id = $1 AND id = $2",
+        [restaurantId, dishId],
+      );
       if (dish.rowCount !== 1) return { commit: false, value: null };
 
       await client.query(
@@ -107,13 +127,21 @@ export class PostgresCaptureRepository implements CaptureRepository {
         [restaurantId, dishId],
       );
       const draftRow = draftResult.rows[0]!;
-      return { commit: true, value: mapCaptureRow(draftRow, await this.loadPhotos(client, restaurantId, draftRow.id)) };
+      return {
+        commit: true,
+        value: mapCaptureRow(draftRow, await this.loadPhotos(client, restaurantId, draftRow.id)),
+      };
     });
   }
 
   async upsertDraftPhoto(input: UpsertCapturePhotoRecord): Promise<UpsertPhotoResult> {
     return this.withTransaction<UpsertPhotoResult>(async (client) => {
-      const captureRow = await this.lockCaptureForUpdate(client, input.restaurantId, input.dishId, input.captureId);
+      const captureRow = await this.lockCaptureForUpdate(
+        client,
+        input.restaurantId,
+        input.dishId,
+        input.captureId,
+      );
       if (!captureRow) return { commit: false, value: { kind: "not_found" } };
       if (captureRow.status !== "draft") return { commit: false, value: { kind: "locked" } };
 
@@ -140,10 +168,23 @@ export class PostgresCaptureRepository implements CaptureRepository {
            capture_source = EXCLUDED.capture_source, location_metadata_stripped = EXCLUDED.location_metadata_stripped,
            captured_at = EXCLUDED.captured_at, updated_at = now()`,
         [
-          input.captureId, input.restaurantId, input.dishId, input.slotKey, input.angleGroup,
-          input.slotIndex, input.targetAngleDeg, input.storageKey, input.sha256Hex, input.mimeType,
-          input.byteSize, input.width, input.height, input.orientation, input.captureSource,
-          input.locationMetadataStripped, input.capturedAt,
+          input.captureId,
+          input.restaurantId,
+          input.dishId,
+          input.slotKey,
+          input.angleGroup,
+          input.slotIndex,
+          input.targetAngleDeg,
+          input.storageKey,
+          input.sha256Hex,
+          input.mimeType,
+          input.byteSize,
+          input.width,
+          input.height,
+          input.orientation,
+          input.captureSource,
+          input.locationMetadataStripped,
+          input.capturedAt,
         ],
       );
 
@@ -155,14 +196,22 @@ export class PostgresCaptureRepository implements CaptureRepository {
         commit: true,
         value: {
           kind: "saved",
-          capture: mapCaptureRow(updated.rows[0]!, await this.loadPhotos(client, input.restaurantId, input.captureId)),
+          capture: mapCaptureRow(
+            updated.rows[0]!,
+            await this.loadPhotos(client, input.restaurantId, input.captureId),
+          ),
           replacedStorageKey: existingSlot ? existingSlot.storage_key : null,
         },
       };
     });
   }
 
-  async deleteDraftPhoto(restaurantId: string, dishId: string, captureId: string, slotKey: string): Promise<DeletePhotoResult> {
+  async deleteDraftPhoto(
+    restaurantId: string,
+    dishId: string,
+    captureId: string,
+    slotKey: string,
+  ): Promise<DeletePhotoResult> {
     return this.withTransaction<DeletePhotoResult>(async (client) => {
       const captureRow = await this.lockCaptureForUpdate(client, restaurantId, dishId, captureId);
       if (!captureRow) return { commit: false, value: { kind: "not_found" } };
@@ -182,22 +231,35 @@ export class PostgresCaptureRepository implements CaptureRepository {
         commit: true,
         value: {
           kind: "deleted",
-          capture: mapCaptureRow(updated.rows[0]!, await this.loadPhotos(client, restaurantId, captureId)),
+          capture: mapCaptureRow(
+            updated.rows[0]!,
+            await this.loadPhotos(client, restaurantId, captureId),
+          ),
           deletedStorageKey: deleted.rows[0]!.storage_key,
         },
       };
     });
   }
 
-  async submitCapture(restaurantId: string, dishId: string, captureId: string): Promise<SubmitCaptureResult> {
+  async submitCapture(
+    restaurantId: string,
+    dishId: string,
+    captureId: string,
+  ): Promise<SubmitCaptureResult> {
     return this.withTransaction<SubmitCaptureResult>(async (client) => {
       const captureRow = await this.lockCaptureForUpdate(client, restaurantId, dishId, captureId);
       if (!captureRow) return { commit: false, value: { kind: "not_found" } };
-      if (captureRow.status !== "draft") return { commit: false, value: { kind: "already_submitted" } };
+      if (captureRow.status !== "draft")
+        return { commit: false, value: { kind: "already_submitted" } };
 
       const photos = await this.loadPhotos(client, restaurantId, captureId);
       const validation = evaluateCaptureProtocol(
-        photos.map((p) => ({ slotKey: p.slotKey, angleGroup: p.angleGroup, width: p.width, height: p.height })),
+        photos.map((p) => ({
+          slotKey: p.slotKey,
+          angleGroup: p.angleGroup,
+          width: p.width,
+          height: p.height,
+        })),
       );
       if (!validation.complete) return { commit: false, value: { kind: "incomplete", validation } };
 
@@ -205,11 +267,19 @@ export class PostgresCaptureRepository implements CaptureRepository {
         `UPDATE dish_captures SET status = 'submitted', submitted_at = now(), updated_at = now() WHERE restaurant_id = $1 AND id = $2 RETURNING ${CAPTURE_COLUMNS}`,
         [restaurantId, captureId],
       );
-      return { commit: true, value: { kind: "submitted", capture: mapCaptureRow(submitted.rows[0]!, photos) } };
+      return {
+        commit: true,
+        value: { kind: "submitted", capture: mapCaptureRow(submitted.rows[0]!, photos) },
+      };
     });
   }
 
-  async findPhoto(restaurantId: string, dishId: string, captureId: string, photoId: string): Promise<DishCapturePhoto | null> {
+  async findPhoto(
+    restaurantId: string,
+    dishId: string,
+    captureId: string,
+    photoId: string,
+  ): Promise<DishCapturePhoto | null> {
     const result = await this.pool.query<PhotoRow>(
       `SELECT ${PHOTO_COLUMNS} FROM dish_capture_photos WHERE restaurant_id = $1 AND dish_id = $2 AND capture_id = $3 AND id = $4`,
       [restaurantId, dishId, captureId, photoId],

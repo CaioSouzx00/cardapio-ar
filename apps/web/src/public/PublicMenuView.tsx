@@ -70,7 +70,9 @@ export function PublicMenuView({ token }: { token: string }) {
         <p className="eyebrow">Cardápio</p>
         <h1>Não foi possível abrir este cardápio</h1>
         <p>Confira sua conexão ou peça à equipe um QR Code atualizado.</p>
-        <button type="button" onClick={() => window.location.reload()}>Tentar novamente</button>
+        <button type="button" onClick={() => window.location.reload()}>
+          Tentar novamente
+        </button>
       </main>
     );
   }
@@ -80,7 +82,11 @@ export function PublicMenuView({ token }: { token: string }) {
       <main className="menu-page menu-state" aria-live="polite" aria-busy="true">
         <p className="eyebrow">Cardápio</p>
         <h1>Carregando menu…</h1>
-        <div className="menu-skeleton" aria-hidden="true"><i /><i /><i /></div>
+        <div className="menu-skeleton" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+        </div>
       </main>
     );
   }
@@ -102,7 +108,9 @@ export function PublicMenuView({ token }: { token: string }) {
         <>
           <nav className="category-nav" aria-label="Categorias">
             {categories.map((category) => (
-              <a key={category} href={`#category-${category}`}>{categoryNames[category]}</a>
+              <a key={category} href={`#category-${category}`}>
+                {categoryNames[category]}
+              </a>
             ))}
           </nav>
           {categories.map((category) => (
@@ -112,7 +120,9 @@ export function PublicMenuView({ token }: { token: string }) {
                 .filter((d) => d.category === category)
                 .map((d, index) => (
                   <article className="menu-item" key={d.id}>
-                    {d.coverImageUrl && <DishCover src={d.coverImageUrl} name={d.name} eager={index === 0} />}
+                    {d.coverImageUrl && (
+                      <DishCover src={d.coverImageUrl} name={d.name} eager={index === 0} />
+                    )}
                     <div>
                       <h3>{d.name}</h3>
                       {d.description && <p>{d.description}</p>}

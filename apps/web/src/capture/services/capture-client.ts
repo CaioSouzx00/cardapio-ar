@@ -29,7 +29,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   dish_not_found: "Prato ou sessão de captura não encontrados.",
   capture_not_found: "Prato ou sessão de captura não encontrados.",
   capture_locked: "Esta captura já foi enviada e não pode mais ser alterada.",
-  capture_incomplete: "O servidor bloqueou o envio porque o conjunto de fotos ainda está incompleto.",
+  capture_incomplete:
+    "O servidor bloqueou o envio porque o conjunto de fotos ainda está incompleto.",
   insufficient_resolution: "Uma das fotos está abaixo da resolução mínima exigida pelo protocolo.",
   invalid_image: "Arquivo de imagem inválido ou corrompido.",
   photo_too_large: "A foto excede o limite de 15 MB.",
@@ -44,7 +45,8 @@ async function requestCaptureJson<T>(request: Promise<Response>): Promise<T> {
       validation?: CaptureValidationResult;
     };
     const code = body.error ?? `http_${response.status}`;
-    const message = ERROR_MESSAGES[code] ?? "Não foi possível concluir a comunicação com o servidor.";
+    const message =
+      ERROR_MESSAGES[code] ?? "Não foi possível concluir a comunicação com o servidor.";
     throw new CaptureApiError(code, message, body.validation);
   }
   return (await response.json()) as T;
@@ -81,7 +83,8 @@ export function uploadCapturePhotoSlot(input: {
   }
 
   const formData = new FormData();
-  const extension = input.blob.type === "image/png" ? "png" : input.blob.type === "image/webp" ? "webp" : "jpg";
+  const extension =
+    input.blob.type === "image/png" ? "png" : input.blob.type === "image/webp" ? "webp" : "jpg";
   formData.append("file", input.blob, `${input.slotKey}.${extension}`);
   formData.append("metadata", JSON.stringify(parsedMetadata.data));
 

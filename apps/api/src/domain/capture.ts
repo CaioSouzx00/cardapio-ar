@@ -85,11 +85,29 @@ export interface CaptureRepository {
   dishExists(restaurantId: string, dishId: string): Promise<boolean>;
   listByDish(restaurantId: string, dishId: string): Promise<DishCapture[]>;
   findById(restaurantId: string, dishId: string, captureId: string): Promise<DishCapture | null>;
-  createOrResumeDraft(restaurantId: string, dishId: string, userId: string): Promise<DishCapture | null>;
+  createOrResumeDraft(
+    restaurantId: string,
+    dishId: string,
+    userId: string,
+  ): Promise<DishCapture | null>;
   upsertDraftPhoto(input: UpsertCapturePhotoRecord): Promise<UpsertPhotoResult>;
-  deleteDraftPhoto(restaurantId: string, dishId: string, captureId: string, slotKey: string): Promise<DeletePhotoResult>;
-  submitCapture(restaurantId: string, dishId: string, captureId: string): Promise<SubmitCaptureResult>;
-  findPhoto(restaurantId: string, dishId: string, captureId: string, photoId: string): Promise<DishCapturePhoto | null>;
+  deleteDraftPhoto(
+    restaurantId: string,
+    dishId: string,
+    captureId: string,
+    slotKey: string,
+  ): Promise<DeletePhotoResult>;
+  submitCapture(
+    restaurantId: string,
+    dishId: string,
+    captureId: string,
+  ): Promise<SubmitCaptureResult>;
+  findPhoto(
+    restaurantId: string,
+    dishId: string,
+    captureId: string,
+    photoId: string,
+  ): Promise<DishCapturePhoto | null>;
 }
 
 export interface PhotoStorage {

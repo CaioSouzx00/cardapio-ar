@@ -15,7 +15,7 @@ Monorepo em TypeScript para cardápio digital de restaurantes com preparação p
 
 ```text
 .
-├── .github/workflows/ci.yml      # Pipeline de CI (lint, typecheck, test, build)
+├── .github/workflows/ci.yml      # Pipeline de CI (format:check, lint, typecheck, test, build)
 ├── apps/
 │   ├── api/                      # API Hono + PostgreSQL (pg)
 │   │   ├── migrations/           # Migrations SQL numeradas (001 a 005)
@@ -36,6 +36,7 @@ Monorepo em TypeScript para cardápio digital de restaurantes com preparação p
 ├── infra/docker/                 # Docker Compose com PostgreSQL 17 local
 ├── packages/contracts/           # Schemas Zod, DTOs e regras do protocolo v1 (@cardapio/contracts)
 ├── .env.example                  # Modelo de variáveis de ambiente locais
+├── biome.json                    # Configuração do formatador Biome
 ├── eslint.config.mjs             # Configuração ESLint flat (typescript-eslint)
 ├── GEMINI.md                     # Regras de engenharia e arquitetura do repositório
 ├── package.json                  # Scripts raiz e versão pinada do pnpm
@@ -75,6 +76,7 @@ Copy-Item .env.example .env
 Antes de iniciar a API ou executar o bootstrap, gere e preencha no `.env`:
 
 - `AUTH_ENCRYPTION_KEY`: chave aleatória de 32 bytes em Base64 para cifrar segredos TOTP (`AES-256-GCM`).
+
   ```sh
   node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
   ```
@@ -116,7 +118,7 @@ pnpm --filter @cardapio/api bootstrap:admin
 Regras do bootstrap ([`apps/api/scripts/bootstrap-admin.ts`](apps/api/scripts/bootstrap-admin.ts)):
 
 - A senha inicial precisa ter entre 15 e 1024 caracteres e não pode conter termos do restaurante/e-mail.
-- O script consulta a API Have I Been Pwned por *k-anonymity* (envia apenas os 5 primeiros caracteres do SHA-1, nunca a senha completa), portanto requer acesso à internet durante o bootstrap.
+- O script consulta a API Have I Been Pwned por _k-anonymity_ (envia apenas os 5 primeiros caracteres do SHA-1, nunca a senha completa), portanto requer acesso à internet durante o bootstrap.
 - O usuário é vinculado explicitamente ao `PILOT_RESTAURANT_ID` configurado no servidor; o cliente nunca escolhe `restaurantId`.
 
 ### 5. Executar em desenvolvimento
@@ -139,21 +141,21 @@ docker compose -f infra/docker/docker-compose.yml down
 
 ## Variáveis de ambiente
 
-| Variável | Obrigatória | Padrão em `.env.example` | Descrição |
-| --- | --- | --- | --- |
-| `NODE_ENV` | Não | `development` | Em `production`, ativa cookies `__Host-` + `Secure` |
-| `API_PORT` | Não | `3000` | Porta HTTP da API Node.js |
-| `DATABASE_URL` | Sim | `postgresql://cardapio:cardapio@localhost:5432/cardapio` | String de conexão PostgreSQL |
-| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | Docker | `cardapio` | Credenciais iniciais do container Postgres |
-| `PUBLIC_APP_ORIGIN` | Recomendada | `http://localhost:5173` | Origem permitida para mutações (`Origin`) e geração de URLs de QR Code |
-| `AUTH_ENCRYPTION_KEY` | Sim | *(vazia)* | Chave Base64 de 32 bytes para cifrar segredos TOTP |
-| `TRUST_PROXY` | Não | `false` | Ative `true` apenas atrás de proxy confiável que sobrescreva `X-Forwarded-For` |
-| `PILOT_RESTAURANT_ID` | Sim | `00000000-0000-4000-8000-000000000001` | UUID do restaurante do piloto |
-| `PILOT_RESTAURANT_NAME` | No bootstrap | `Restaurante Piloto` | Nome do restaurante gravado pelo `bootstrap:admin` |
-| `CAPTURE_STORAGE_DIR` | Não | `./apps/api/storage/captures` | Diretório local (fora de rotas públicas) para fotos sanitizadas |
-| `BOOTSTRAP_ADMIN_EMAIL` | No bootstrap | *(não versionada)* | E-mail do administrador inicial |
-| `BOOTSTRAP_ADMIN_PASSWORD` | No bootstrap | *(não versionada)* | Senha inicial (>= 15 caracteres); remover após o bootstrap |
-| `BOOTSTRAP_ADMIN_TOTP_SECRET` | No bootstrap | *(não versionada)* | Segredo TOTP Base32 (>= 160 bits); remover após o bootstrap |
+| Variável                                              | Obrigatória  | Padrão em `.env.example`                                 | Descrição                                                                      |
+| ----------------------------------------------------- | ------------ | -------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `NODE_ENV`                                            | Não          | `development`                                            | Em `production`, ativa cookies `__Host-` + `Secure`                            |
+| `API_PORT`                                            | Não          | `3000`                                                   | Porta HTTP da API Node.js                                                      |
+| `DATABASE_URL`                                        | Sim          | `postgresql://cardapio:cardapio@localhost:5432/cardapio` | String de conexão PostgreSQL                                                   |
+| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | Docker       | `cardapio`                                               | Credenciais iniciais do container Postgres                                     |
+| `PUBLIC_APP_ORIGIN`                                   | Recomendada  | `http://localhost:5173`                                  | Origem permitida para mutações (`Origin`) e geração de URLs de QR Code         |
+| `AUTH_ENCRYPTION_KEY`                                 | Sim          | _(vazia)_                                                | Chave Base64 de 32 bytes para cifrar segredos TOTP                             |
+| `TRUST_PROXY`                                         | Não          | `false`                                                  | Ative `true` apenas atrás de proxy confiável que sobrescreva `X-Forwarded-For` |
+| `PILOT_RESTAURANT_ID`                                 | Sim          | `00000000-0000-4000-8000-000000000001`                   | UUID do restaurante do piloto                                                  |
+| `PILOT_RESTAURANT_NAME`                               | No bootstrap | `Restaurante Piloto`                                     | Nome do restaurante gravado pelo `bootstrap:admin`                             |
+| `CAPTURE_STORAGE_DIR`                                 | Não          | `./apps/api/storage/captures`                            | Diretório local (fora de rotas públicas) para fotos sanitizadas                |
+| `BOOTSTRAP_ADMIN_EMAIL`                               | No bootstrap | _(não versionada)_                                       | E-mail do administrador inicial                                                |
+| `BOOTSTRAP_ADMIN_PASSWORD`                            | No bootstrap | _(não versionada)_                                       | Senha inicial (>= 15 caracteres); remover após o bootstrap                     |
+| `BOOTSTRAP_ADMIN_TOTP_SECRET`                         | No bootstrap | _(não versionada)_                                       | Segredo TOTP Base32 (>= 160 bits); remover após o bootstrap                    |
 
 ## Segurança e autenticação administrativa
 
@@ -178,9 +180,11 @@ Na raiz do repositório:
 - `pnpm build`: compila todos os workspaces
 - `pnpm typecheck`: executa `tsc --noEmit` nos workspaces
 - `pnpm lint`: executa `eslint . --max-warnings 0`
+- `pnpm format`: formata os arquivos do repositório com o Biome
+- `pnpm format:check`: verifica a formatação com o Biome sem modificar arquivos
 - `pnpm test`: compila `@cardapio/contracts` e executa os testes da API (`tsx --test`) e da Web (`vitest run`)
 
-O workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) executa `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, `pnpm test` e `pnpm build` em pushes para `main` e pull requests.
+O workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) executa `pnpm install --frozen-lockfile`, `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm test` e `pnpm build` em pushes para `main` e pull requests.
 
 ## Documentação e diretrizes
 

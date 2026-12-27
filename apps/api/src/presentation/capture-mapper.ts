@@ -1,7 +1,4 @@
-import {
-  evaluateCaptureProtocol,
-  type CaptureSessionDto,
-} from "@cardapio/contracts";
+import { evaluateCaptureProtocol, type CaptureSessionDto } from "@cardapio/contracts";
 import type { DishCapture } from "../domain/capture.js";
 
 export function toCaptureSessionDto(capture: DishCapture): CaptureSessionDto {

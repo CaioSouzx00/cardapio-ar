@@ -43,7 +43,8 @@ export function DishCaptureFlow({
           <div>
             <strong>Captura em andamento retomada</strong>
             <p>
-              {session.photoList.length} de {CAPTURE_PROTOCOL_RULES.minTotalPhotos} fotos mínimas salvas neste aparelho.
+              {session.photoList.length} de {CAPTURE_PROTOCOL_RULES.minTotalPhotos} fotos mínimas
+              salvas neste aparelho.
             </p>
           </div>
           <div className="banner-actions">
@@ -120,8 +121,8 @@ export function DishCaptureFlow({
           <h2>Captura enviada com sucesso</h2>
           <p>
             O conjunto de <strong>{session.lastSubmitted.photos.length} fotos</strong> de{" "}
-            <strong>{dish.name}</strong> foi validado pelo servidor, teve metadados de localização removidos e ficou
-            registrado para a próxima etapa de geração 3D.
+            <strong>{dish.name}</strong> foi validado pelo servidor, teve metadados de localização
+            removidos e ficou registrado para a próxima etapa de geração 3D.
           </p>
           <div className="actions">
             <button type="button" onClick={onBack}>

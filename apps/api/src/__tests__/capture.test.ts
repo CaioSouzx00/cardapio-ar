@@ -30,10 +30,18 @@ let tempStorageDir = "";
 function buildCaptureTestApp() {
   return createApp(
     new InMemoryAuthRepo(testPasswordHash),
-    { publicAppOrigin: TEST_ORIGIN, secureCookies: false, authEncryptionKey: TEST_AUTH_KEY, trustProxy: false },
+    {
+      publicAppOrigin: TEST_ORIGIN,
+      secureCookies: false,
+      authEncryptionKey: TEST_AUTH_KEY,
+      trustProxy: false,
+    },
     undefined,
     undefined,
-    { captureRepository: new InMemoryCaptureRepo(), photoStorage: new LocalPhotoStorage(tempStorageDir) },
+    {
+      captureRepository: new InMemoryCaptureRepo(),
+      photoStorage: new LocalPhotoStorage(tempStorageDir),
+    },
   );
 }
 
@@ -60,13 +68,18 @@ describe("capture protocol and image sanitizer", () => {
     assert.equal(incomplete.complete, false);
     assert.deepEqual(incomplete.missingRequiredSlots, ["top_02"]);
 
-    const lowRes = evaluateCaptureProtocol([{ ...fullSet[0]!, width: 719, height: 1280 }, ...fullSet.slice(1)]);
+    const lowRes = evaluateCaptureProtocol([
+      { ...fullSet[0]!, width: 719, height: 1280 },
+      ...fullSet.slice(1),
+    ]);
     assert.equal(lowRes.complete, false);
     assert.deepEqual(lowRes.invalidResolutionSlots, ["ring_low_01"]);
   });
 
   it("strips EXIF/GPS metadata from JPEG, PNG, and WebP while verifying real dimensions", () => {
-    const jpeg = sanitizeAndInspectCaptureImage(makeSyntheticJpeg(1280, 720, { withGpsExif: true }));
+    const jpeg = sanitizeAndInspectCaptureImage(
+      makeSyntheticJpeg(1280, 720, { withGpsExif: true }),
+    );
     assert.equal(jpeg.mimeType, "image/jpeg");
     assert.equal(jpeg.orientation, "landscape");
     assert.equal(jpeg.buffer.includes(Buffer.from("GPSLatitude")), false);
@@ -97,7 +110,8 @@ describe("capture protocol and image sanitizer", () => {
     );
     assert.throws(
       () => sanitizeAndInspectCaptureImage(makeSyntheticJpeg(640, 480)),
-      (error: unknown) => error instanceof CaptureDomainError && error.code === "insufficient_resolution",
+      (error: unknown) =>
+        error instanceof CaptureDomainError && error.code === "insufficient_resolution",
     );
   });
 });
@@ -159,7 +173,10 @@ describe("capture API endpoints, authorization, and authoritative submission gat
       headers: { Origin: TEST_ORIGIN, Cookie: cookieA },
     });
     assert.equal(blockedRes.status, 422);
-    const blockedBody = (await blockedRes.json()) as { error: string; validation: { missingRequiredSlots: string[] } };
+    const blockedBody = (await blockedRes.json()) as {
+      error: string;
+      validation: { missingRequiredSlots: string[] };
+    };
     assert.equal(blockedBody.error, "capture_incomplete");
     assert.deepEqual(blockedBody.validation.missingRequiredSlots, ["top_02"]);
 
@@ -170,7 +187,15 @@ describe("capture API endpoints, authorization, and authoritative submission gat
     assert.equal(delRes.status, 200);
 
     for (const slot of [CAPTURE_REQUIRED_SLOTS[0]!, CAPTURE_REQUIRED_SLOTS[19]!]) {
-      const uploadRes = await uploadSlotRequest(app, cookieA, DISH_A, draft.id, slot, jpegBytes, "image_capture");
+      const uploadRes = await uploadSlotRequest(
+        app,
+        cookieA,
+        DISH_A,
+        draft.id,
+        slot,
+        jpegBytes,
+        "image_capture",
+      );
       assert.equal(uploadRes.status, 200);
     }
 
@@ -185,7 +210,10 @@ describe("capture API endpoints, authorization, and authoritative submission gat
     };
     assert.equal(submitted.status, "submitted");
     assert.equal(submitted.photos.length, 20);
-    assert.equal(submitted.photos.every((p) => p.locationMetadataStripped), true);
+    assert.equal(
+      submitted.photos.every((p) => p.locationMetadataStripped),
+      true,
+    );
 
     const photoReadRes = await app.request(
       `/admin/dishes/${DISH_A}/captures/${draft.id}/photos/${submitted.photos[0]!.id}`,

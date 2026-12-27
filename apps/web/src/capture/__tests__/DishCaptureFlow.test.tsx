@@ -38,7 +38,9 @@ describe("DishCaptureFlow mobile-first guided capture", () => {
       />,
     );
 
-    const startButton = screen.getByRole("button", { name: "Iniciar câmera guiada" }) as HTMLButtonElement;
+    const startButton = screen.getByRole("button", {
+      name: "Iniciar câmera guiada",
+    }) as HTMLButtonElement;
     expect(startButton.disabled).toBe(true);
     completePrepChecklist();
     expect(startButton.disabled).toBe(false);
@@ -58,7 +60,9 @@ describe("DishCaptureFlow mobile-first guided capture", () => {
     completePrepChecklist();
     fireEvent.click(screen.getByRole("button", { name: "Iniciar câmera guiada" }));
 
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Permissão da câmera negada"));
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toContain("Permissão da câmera negada"),
+    );
     expect(getUserMedia).toHaveBeenCalled();
 
     const fileInput = screen.getByLabelText("Selecionar foto alternativa") as HTMLInputElement;
@@ -92,29 +96,51 @@ describe("DishCaptureFlow mobile-first guided capture", () => {
     };
 
     const api = createFakeCaptureApi();
-    render(<DishCaptureFlow dish={TEST_DISH} onBack={vi.fn()} draftStore={store} captureApi={api} />);
+    render(
+      <DishCaptureFlow dish={TEST_DISH} onBack={vi.fn()} draftStore={store} captureApi={api} />,
+    );
 
     await waitFor(() => expect(screen.getByText("Captura em andamento retomada")).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: "Revisar (19)" }));
 
-    const submitButton = screen.getByRole("button", { name: "Enviar conjunto de fotos" }) as HTMLButtonElement;
+    const submitButton = screen.getByRole("button", {
+      name: "Enviar conjunto de fotos",
+    }) as HTMLButtonElement;
     expect(submitButton.disabled).toBe(true);
     expect(screen.getByText("Envio bloqueado: conjunto incompleto")).toBeTruthy();
 
     fireEvent.click(screen.getAllByRole("button", { name: "Remover" })[0]!);
-    await waitFor(() => expect(screen.getByText(/18 de 20 fotos mínimas · Faltam 2 posições obrigatórias/i)).toBeTruthy());
+    await waitFor(() =>
+      expect(
+        screen.getByText(/18 de 20 fotos mínimas · Faltam 2 posições obrigatórias/i),
+      ).toBeTruthy(),
+    );
 
     for (let step = 0; step < 2; step += 1) {
       fireEvent.click(screen.getAllByRole("button", { name: "Capturar" })[0]!);
-      await waitFor(() => expect(screen.getByRole("button", { name: "Capturar foto" })).not.toHaveProperty("disabled", true));
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Capturar foto" })).not.toHaveProperty(
+          "disabled",
+          true,
+        ),
+      );
       fireEvent.click(screen.getByRole("button", { name: "Capturar foto" }));
-      await waitFor(() => expect(screen.getByRole("heading", { name: "Revisão antes do envio" })).toBeTruthy());
+      await waitFor(() =>
+        expect(screen.getByRole("heading", { name: "Revisão antes do envio" })).toBeTruthy(),
+      );
     }
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "Enviar conjunto de fotos" })).not.toHaveProperty("disabled", true));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Enviar conjunto de fotos" })).not.toHaveProperty(
+        "disabled",
+        true,
+      ),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Enviar conjunto de fotos" }));
 
-    await waitFor(() => expect(screen.getByRole("heading", { name: "Captura enviada com sucesso" })).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Captura enviada com sucesso" })).toBeTruthy(),
+    );
     expect(api.uploadCapturePhotoSlot).toHaveBeenCalledTimes(20);
     expect(api.submitServerCapture).toHaveBeenCalledTimes(1);
     expect(store.removed).toBe(true);
@@ -132,9 +158,16 @@ describe("DishCaptureFlow mobile-first guided capture", () => {
     completePrepChecklist();
     fireEvent.click(screen.getByRole("button", { name: "Iniciar câmera guiada" }));
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "Capturar foto" })).not.toHaveProperty("disabled", true));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Capturar foto" })).not.toHaveProperty(
+        "disabled",
+        true,
+      ),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Capturar foto" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: /Revisar \(1\)/i })).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Revisar \(1\)/i })).toBeTruthy(),
+    );
 
     Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
     fireEvent(document, new Event("visibilitychange"));
@@ -166,12 +199,16 @@ describe("DishCaptureFlow mobile-first guided capture", () => {
       );
     });
 
-    render(<DishCaptureFlow dish={TEST_DISH} onBack={vi.fn()} draftStore={store} captureApi={api} />);
+    render(
+      <DishCaptureFlow dish={TEST_DISH} onBack={vi.fn()} draftStore={store} captureApi={api} />,
+    );
     await waitFor(() => expect(screen.getByRole("button", { name: "Revisar (20)" })).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: "Revisar (20)" }));
     fireEvent.click(screen.getByRole("button", { name: "Enviar conjunto de fotos" }));
 
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("O servidor bloqueou o envio"));
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toContain("O servidor bloqueou o envio"),
+    );
     expect(store.removed).toBe(false);
   });
 });

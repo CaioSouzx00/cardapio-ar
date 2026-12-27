@@ -41,7 +41,11 @@ export function createDishRoutes(
     .post("/admin/dishes", requireSession, async (c) => {
       if (!dishes) return c.json({ error: "not_found" }, 404);
       const parsed = dishInputSchema.safeParse(await c.req.json().catch(() => null));
-      if (!parsed.success) return c.json({ error: "invalid_request", fields: parsed.error.flatten().fieldErrors }, 400);
+      if (!parsed.success)
+        return c.json(
+          { error: "invalid_request", fields: parsed.error.flatten().fieldErrors },
+          400,
+        );
       const dish = await dishes.create(c.get("session").restaurantId, parsed.data);
       return c.json(toDishDto(dish), 201);
     })
@@ -50,7 +54,11 @@ export function createDishRoutes(
       const id = c.req.param("id");
       if (!id) return c.json({ error: "not_found" }, 404);
       const parsed = dishInputSchema.safeParse(await c.req.json().catch(() => null));
-      if (!parsed.success) return c.json({ error: "invalid_request", fields: parsed.error.flatten().fieldErrors }, 400);
+      if (!parsed.success)
+        return c.json(
+          { error: "invalid_request", fields: parsed.error.flatten().fieldErrors },
+          400,
+        );
       const dish = await dishes.update(c.get("session").restaurantId, id, parsed.data);
       return dish ? c.json(toDishDto(dish)) : c.json({ error: "not_found" }, 404);
     })

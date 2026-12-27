@@ -25,7 +25,9 @@ const CAPTURE_ERROR_STATUS = {
   photo_too_large: 413,
 } as const satisfies Record<CaptureDomainError["code"], number>;
 
-export function requireSameOriginNoStore(publicAppOrigin: string): MiddlewareHandler<AppEnvironment> {
+export function requireSameOriginNoStore(
+  publicAppOrigin: string,
+): MiddlewareHandler<AppEnvironment> {
   return async (c, next) => {
     if (MUTATION_METHODS.has(c.req.method) && c.req.header("Origin") !== publicAppOrigin) {
       c.header("Cache-Control", "no-store");
@@ -42,7 +44,9 @@ export function mapApiErrorToResponse(error: Error, c: Context<AppEnvironment>) 
   }
   if (error instanceof CaptureDomainError) {
     return c.json(
-      error.validation ? { error: error.code, validation: error.validation } : { error: error.code },
+      error.validation
+        ? { error: error.code, validation: error.validation }
+        : { error: error.code },
       CAPTURE_ERROR_STATUS[error.code],
     );
   }

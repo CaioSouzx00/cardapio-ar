@@ -103,12 +103,20 @@ export function createAuthRoutes(
       });
       return c.json({ user: { email: user.email } });
     })
-    .get("/auth/session", requireSession, (c) => c.json({ user: { email: c.get("session").email } }))
+    .get("/auth/session", requireSession, (c) =>
+      c.json({ user: { email: c.get("session").email } }),
+    )
     .post("/auth/logout", requireSession, async (c) => {
       const token = getCookie(c, options.sessionCookieName);
       if (token) await repository.revokeSession(tokenDigest(token));
-      console.info(JSON.stringify({ event: "auth.logout_succeeded", userId: c.get("session").userId }));
-      deleteCookie(c, options.sessionCookieName, { path: "/", secure: options.secureCookies, sameSite: "Lax" });
+      console.info(
+        JSON.stringify({ event: "auth.logout_succeeded", userId: c.get("session").userId }),
+      );
+      deleteCookie(c, options.sessionCookieName, {
+        path: "/",
+        secure: options.secureCookies,
+        sameSite: "Lax",
+      });
       return c.body(null, 204);
     })
     .get("/admin/me", requireSession, (c) => {
