@@ -30,7 +30,11 @@ export function createTableRoutes(
       if (!result) return c.json({ error: "menu_unavailable" }, 404);
       c.header("Cache-Control", "public, max-age=30, s-maxage=60, stale-while-revalidate=30");
       c.header("Vary", "Accept-Encoding");
-      const payload = { restaurantName: result.restaurantName, tableName: result.tableName, dishes: result.dishes };
+      const payload = {
+        restaurantName: result.restaurantName,
+        tableName: result.tableName,
+        dishes: result.dishes,
+      };
       const etag = `"${createHash("sha256").update(result.version).update(JSON.stringify(payload)).digest("base64url")}"`;
       c.header("ETag", etag);
       if (c.req.header("If-None-Match") === etag) return c.body(null, 304);
@@ -55,7 +59,12 @@ export function createTableRoutes(
       const id = c.req.param("id");
       if (!id) return c.json({ error: "not_found" }, 404);
       const body = (await c.req.json().catch(() => null)) as unknown;
-      if (!body || typeof body !== "object" || !("active" in body) || typeof body.active !== "boolean") {
+      if (
+        !body ||
+        typeof body !== "object" ||
+        !("active" in body) ||
+        typeof body.active !== "boolean"
+      ) {
         return c.json({ error: "invalid_request" }, 400);
       }
       if (!tableRepository) return c.json({ error: "not_found" }, 404);

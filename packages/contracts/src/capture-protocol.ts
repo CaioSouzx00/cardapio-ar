@@ -85,30 +85,33 @@ export function formatCaptureSlotKey(angleGroup: CaptureAngleGroup, slotIndex: n
   return `${angleGroup}_${String(slotIndex).padStart(2, "0")}`;
 }
 
-export const CAPTURE_REQUIRED_SLOTS: readonly CaptureSlotSpec[] = captureAngleGroups.flatMap((group) => {
-  const spec = CAPTURE_PROTOCOL_RULES.groups[group];
-  return Array.from({ length: spec.minPhotos }, (_, idx) => {
-    const index = idx + 1;
-    const targetAngleDeg = (idx * spec.angleStepDeg) % 360;
-    const label =
-      group === "top"
-        ? `Topo ${index}/${spec.minPhotos}`
-        : `${spec.shortLabel} · ${targetAngleDeg}° (${index}/${spec.minPhotos})`;
-    return {
-      slotKey: formatCaptureSlotKey(group, index),
-      angleGroup: group,
-      slotIndex: index,
-      targetAngleDeg,
-      required: true,
-      label,
-    };
-  });
-});
+export const CAPTURE_REQUIRED_SLOTS: readonly CaptureSlotSpec[] = captureAngleGroups.flatMap(
+  (group) => {
+    const spec = CAPTURE_PROTOCOL_RULES.groups[group];
+    return Array.from({ length: spec.minPhotos }, (_, idx) => {
+      const index = idx + 1;
+      const targetAngleDeg = (idx * spec.angleStepDeg) % 360;
+      const label =
+        group === "top"
+          ? `Topo ${index}/${spec.minPhotos}`
+          : `${spec.shortLabel} · ${targetAngleDeg}° (${index}/${spec.minPhotos})`;
+      return {
+        slotKey: formatCaptureSlotKey(group, index),
+        angleGroup: group,
+        slotIndex: index,
+        targetAngleDeg,
+        required: true,
+        label,
+      };
+    });
+  },
+);
 
 const REQUIRED_SLOT_KEYS = new Set(CAPTURE_REQUIRED_SLOTS.map((slot) => slot.slotKey));
 
 export function isResolutionSufficient(width: number, height: number): boolean {
-  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0) return false;
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0)
+    return false;
   return (
     Math.min(width, height) >= CAPTURE_PROTOCOL_RULES.minShortSidePx &&
     Math.max(width, height) >= CAPTURE_PROTOCOL_RULES.minLongSidePx
@@ -129,7 +132,12 @@ export type CaptureValidationResult = {
 };
 
 export function evaluateCaptureProtocol(
-  photos: ReadonlyArray<{ slotKey: string; angleGroup: CaptureAngleGroup; width: number; height: number }>,
+  photos: ReadonlyArray<{
+    slotKey: string;
+    angleGroup: CaptureAngleGroup;
+    width: number;
+    height: number;
+  }>,
 ): CaptureValidationResult {
   const uniqueBySlot = new Map(photos.map((photo) => [photo.slotKey, photo]));
   const invalidResolutionSlots: string[] = [];
@@ -138,7 +146,11 @@ export function evaluateCaptureProtocol(
     ring_high: new Set(),
     top: new Set(),
   };
-  const validTotalByGroup: Record<CaptureAngleGroup, number> = { ring_low: 0, ring_high: 0, top: 0 };
+  const validTotalByGroup: Record<CaptureAngleGroup, number> = {
+    ring_low: 0,
+    ring_high: 0,
+    top: 0,
+  };
 
   for (const photo of uniqueBySlot.values()) {
     if (!isResolutionSufficient(photo.width, photo.height)) {
@@ -151,7 +163,11 @@ export function evaluateCaptureProtocol(
     }
   }
 
-  const missingByGroup: Record<CaptureAngleGroup, string[]> = { ring_low: [], ring_high: [], top: [] };
+  const missingByGroup: Record<CaptureAngleGroup, string[]> = {
+    ring_low: [],
+    ring_high: [],
+    top: [],
+  };
   const missingRequiredSlots: string[] = [];
   for (const slot of CAPTURE_REQUIRED_SLOTS) {
     if (!validRequiredByGroup[slot.angleGroup].has(slot.slotKey)) {
@@ -162,7 +178,8 @@ export function evaluateCaptureProtocol(
 
   const totalCaptured = uniqueBySlot.size;
   const exceedsMaxPhotos = totalCaptured > CAPTURE_PROTOCOL_RULES.maxTotalPhotos;
-  const validTotalCount = validTotalByGroup.ring_low + validTotalByGroup.ring_high + validTotalByGroup.top;
+  const validTotalCount =
+    validTotalByGroup.ring_low + validTotalByGroup.ring_high + validTotalByGroup.top;
 
   return {
     complete:

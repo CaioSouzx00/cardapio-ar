@@ -1,7 +1,11 @@
 import { CaptureDomainError } from "../../domain/capture.js";
 
 export function stripWebpMetadata(raw: Buffer): { buffer: Buffer; width: number; height: number } {
-  if (raw.length < 20 || raw.subarray(0, 4).toString("ascii") !== "RIFF" || raw.subarray(8, 12).toString("ascii") !== "WEBP") {
+  if (
+    raw.length < 20 ||
+    raw.subarray(0, 4).toString("ascii") !== "RIFF" ||
+    raw.subarray(8, 12).toString("ascii") !== "WEBP"
+  ) {
     throw new CaptureDomainError("invalid_image", "Invalid WebP image");
   }
 
@@ -21,13 +25,18 @@ export function stripWebpMetadata(raw: Buffer): { buffer: Buffer; width: number;
 
     const dataOffset = offset + 8;
     if (fourCc === "VP8 " && chunkSize >= 10) {
-      if (raw[dataOffset + 3] !== 0x9d || raw[dataOffset + 4] !== 0x01 || raw[dataOffset + 5] !== 0x2a) {
+      if (
+        raw[dataOffset + 3] !== 0x9d ||
+        raw[dataOffset + 4] !== 0x01 ||
+        raw[dataOffset + 5] !== 0x2a
+      ) {
         throw new CaptureDomainError("invalid_image", "Invalid WebP VP8 bitstream");
       }
       width = raw.readUInt16LE(dataOffset + 6) & 0x3fff;
       height = raw.readUInt16LE(dataOffset + 8) & 0x3fff;
     } else if (fourCc === "VP8L" && chunkSize >= 5) {
-      if (raw[dataOffset] !== 0x2f) throw new CaptureDomainError("invalid_image", "Invalid WebP VP8L bitstream");
+      if (raw[dataOffset] !== 0x2f)
+        throw new CaptureDomainError("invalid_image", "Invalid WebP VP8L bitstream");
       const bits = raw.readUInt32LE(dataOffset + 1);
       width = (bits & 0x3fff) + 1;
       height = ((bits >> 14) & 0x3fff) + 1;

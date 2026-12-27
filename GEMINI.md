@@ -30,7 +30,7 @@ After editing:
 
 1. Review the complete diff, not just the lines you wrote.
 2. Run the narrowest relevant tests first, then the applicable repository checks.
-3. Run `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` when the change can affect the whole workspace.
+3. Run `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` when the change can affect the whole workspace.
 4. Inspect the final diff for accidental changes, secrets, debug output, dead code, unsafe casts, and unrelated formatting.
 5. Report exactly what changed, commands executed, results, remaining risks, and checks that could not be run.
 
@@ -52,8 +52,8 @@ The following describes the current repository. If the code changes, inspect the
 - Application use cases live in `apps/api/src/application/`.
 - Local database infrastructure is defined in `infra/docker/docker-compose.yml`.
 - `apps/worker` is reserved for a future stage. It is not an invitation to implement a worker now.
-- CI quality gate: `.github/workflows/ci.yml` runs `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` on pull requests and pushes to `main`.
-- Current root scripts: `pnpm dev`, `pnpm build`, `pnpm typecheck`, `pnpm lint`, and `pnpm test`.
+- CI quality gate: `.github/workflows/ci.yml` runs `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` on pull requests and pushes to `main`.
+- Current root scripts: `pnpm dev`, `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm format`, `pnpm format:check`, and `pnpm test`.
 
 Important: the current implementation uses direct, parameterized SQL through `pg`. Drizzle ORM is not part of the verified current stack. Do not introduce Drizzle, Prisma, an ORM, Redis, BullMQ, Kafka, microservices, Kubernetes, or another infrastructure component unless a task explicitly requires it and the decision is justified and approved.
 
@@ -106,13 +106,14 @@ Every change must respect lint tooling **and** the design principles below. Prin
 
 ### Lint and formatting
 
+- Root formatter: Biome (`biome.json`), checked via `pnpm format:check` and applied via `pnpm format` (aligned with `.editorconfig`).
 - Root lint: ESLint 9 flat config in `eslint.config.mjs` with `typescript-eslint` **recommended**.
 - Command: `pnpm lint` runs `eslint . --max-warnings 0`. Treat warnings as failures; do not raise the ceiling.
 - Typecheck: `pnpm typecheck` (strict TypeScript via `tsconfig.base.json`). Lint does not replace typecheck.
 - Respect `.editorconfig` for indentation and end-of-line. Match the style of the file you touch.
 - Do not disable ESLint rules (`eslint-disable`, `eslint-disable-next-line`) unless there is no safer alternative. If unavoidable: scope to one line, name the rule, and leave a one-line reason.
-- Do not reformat unrelated files, churn imports wholesale, or introduce Prettier/Biome/another formatter without an explicit approved task.
-- Before marking work done, run lint on the changed packages (or the whole workspace when the change crosses packages).
+- Do not reformat unrelated files manually, churn imports wholesale, or replace the formatter/linter configuration without an explicit approved task.
+- Before marking work done, run formatting and lint checks on the changed packages (or the whole workspace when the change crosses packages).
 
 ### SOLID
 
@@ -217,7 +218,7 @@ Choose tests based on behavior and risk, not just line coverage.
 
 GitHub Actions workflow: `.github/workflows/ci.yml`.
 
-- CI is the merge gate. Every pull request and every push to `main` must pass `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build`.
+- CI is the merge gate. Every pull request and every push to `main` must pass `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build`.
 - Agents must not merge with failing CI, skip required checks, or weaken the workflow (removing steps, raising `--max-warnings`, dropping `--frozen-lockfile`, or loosening Node/pnpm pins) just to get a green run.
 - Keep workflows free of secrets and deploy credentials. Quality-gate CI uses `permissions: contents: read` only.
 - Install with `pnpm install --frozen-lockfile`. Node.js and pnpm versions in the workflow must match `package.json` (`engines`, `packageManager`) and `.nvmrc`.
@@ -248,7 +249,7 @@ A task is done only when all applicable items are true:
 
 - Acceptance criteria are met; explicit non-goals remain untouched.
 - Implementation follows the existing architecture, shared contracts, and the design principles in §5 (SOLID, KISS, DRY, YAGNI).
-- `pnpm lint` and `pnpm typecheck` pass for the affected scope (warnings count as failures).
+- `pnpm format:check`, `pnpm lint`, and `pnpm typecheck` pass for the affected scope (warnings count as failures).
 - Validation, authorization, tenant isolation, and error handling are correct.
 - Relevant tests are added or updated and pass.
 - Lint, typecheck, tests, and build pass when applicable.

@@ -22,7 +22,12 @@ export function CapturePreviewModal({
   }, [onClose]);
 
   return (
-    <div className="preview-modal" role="dialog" aria-modal="true" aria-label="Visualização da foto">
+    <div
+      className="preview-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Visualização da foto"
+    >
       <div className="preview-dialog">
         <img src={imageUrl} alt={label} />
         <div className="actions">

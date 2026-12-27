@@ -1,18 +1,31 @@
 import React from "react";
 import { hc } from "hono/client";
 import type { ApiType } from "@cardapio/api/client";
-import { dishInputSchema, loginRequestSchema, type DishDto, type DishInput, type TableDto } from "@cardapio/contracts";
+import {
+  dishInputSchema,
+  loginRequestSchema,
+  type DishDto,
+  type DishInput,
+  type TableDto,
+} from "@cardapio/contracts";
 import { DishAdminView } from "./admin/DishAdminView";
 import { LoginView } from "./admin/LoginView";
 import { DishCaptureFlow } from "./capture/DishCaptureFlow";
 import { PublicMenuView } from "./public/PublicMenuView";
 
 const api = hc<ApiType>("/api", {
-  fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, { ...init, credentials: "same-origin" }),
+  fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+    fetch(input, { ...init, credentials: "same-origin" }),
 });
 type User = { email: string };
 type ViewState = "checking" | "anonymous" | "authenticated";
-const emptyDish: DishInput = { name: "", description: "", priceCents: 0, category: "prato_principal", coverImageUrl: null };
+const emptyDish: DishInput = {
+  name: "",
+  description: "",
+  priceCents: 0,
+  category: "prato_principal",
+  coverImageUrl: null,
+};
 
 function parseCaptureDishIdFromPath(pathname: string): string | null {
   return /^\/admin\/dishes\/([0-9a-fA-F-]{36})\/capture\/?$/.exec(pathname)?.[1] ?? null;
@@ -36,7 +49,8 @@ export function App() {
   const [busy, setBusy] = React.useState(false);
 
   React.useEffect(() => {
-    const onPopState = () => setCapturingDishId(parseCaptureDishIdFromPath(window.location.pathname));
+    const onPopState = () =>
+      setCapturingDishId(parseCaptureDishIdFromPath(window.location.pathname));
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
@@ -54,17 +68,21 @@ export function App() {
 
   React.useEffect(() => {
     if (window.location.pathname.startsWith("/menu/")) return;
-    void api.auth.session.$get().then(async (response) => {
-      if (!response.ok) throw new Error("anonymous");
-      const body = (await response.json()) as { user: User };
-      setUser(body.user);
-      setView("authenticated");
-      if (window.location.pathname === "/login") window.history.replaceState(null, "", "/admin");
-      await Promise.all([loadDishes(), loadTables()]);
-    }).catch(() => {
-      setView("anonymous");
-      if (window.location.pathname.startsWith("/admin")) window.history.replaceState(null, "", "/login");
-    });
+    void api.auth.session
+      .$get()
+      .then(async (response) => {
+        if (!response.ok) throw new Error("anonymous");
+        const body = (await response.json()) as { user: User };
+        setUser(body.user);
+        setView("authenticated");
+        if (window.location.pathname === "/login") window.history.replaceState(null, "", "/admin");
+        await Promise.all([loadDishes(), loadTables()]);
+      })
+      .catch(() => {
+        setView("anonymous");
+        if (window.location.pathname.startsWith("/admin"))
+          window.history.replaceState(null, "", "/login");
+      });
   }, [loadDishes, loadTables]);
 
   async function login(event: React.FormEvent<HTMLFormElement>) {
@@ -79,7 +97,11 @@ export function App() {
     try {
       const response = await api.auth.login.$post({ json: parsed.data });
       if (!response.ok) {
-        setError(response.status === 429 ? "Muitas tentativas. Aguarde 15 minutos." : "E-mail ou senha inválidos.");
+        setError(
+          response.status === 429
+            ? "Muitas tentativas. Aguarde 15 minutos."
+            : "E-mail ou senha inválidos.",
+        );
         return;
       }
       const body = (await response.json()) as { user: User };
@@ -87,7 +109,11 @@ export function App() {
       setView("authenticated");
       setPassword("");
       setTotpCode("");
-      window.history.replaceState(null, "", capturingDishId ? `/admin/dishes/${capturingDishId}/capture` : "/admin");
+      window.history.replaceState(
+        null,
+        "",
+        capturingDishId ? `/admin/dishes/${capturingDishId}/capture` : "/admin",
+      );
       await Promise.all([loadDishes(), loadTables()]);
     } catch {
       setError("Não foi possível conectar. Tente novamente.");
@@ -106,12 +132,19 @@ export function App() {
     }
     setBusy(true);
     try {
-      const update = api.admin.dishes[":id"].$put as (input: { param: { id: string }; json: typeof parsed.data }) => Promise<Response>;
+      const update = api.admin.dishes[":id"].$put as (input: {
+        param: { id: string };
+        json: typeof parsed.data;
+      }) => Promise<Response>;
       const response = editing
         ? await update({ param: { id: editing }, json: parsed.data })
         : await api.admin.dishes.$post({ json: parsed.data });
       if (!response.ok) {
-        throw new Error(response.status === 409 ? "Este prato possui um conflito com dados existentes." : "Não foi possível salvar o prato.");
+        throw new Error(
+          response.status === 409
+            ? "Este prato possui um conflito com dados existentes."
+            : "Não foi possível salvar o prato.",
+        );
       }
       setDraft(emptyDish);
       setEditing(null);
@@ -140,18 +173,26 @@ export function App() {
   async function addTable(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const r = await api.admin.tables.$post({ json: { name: tableName } });
-    if (r.ok) { setTableName(""); await loadTables(); } else setError("Não foi possível cadastrar a mesa.");
+    if (r.ok) {
+      setTableName("");
+      await loadTables();
+    } else setError("Não foi possível cadastrar a mesa.");
   }
 
   async function tableActive(id: string, active: boolean) {
-    const patchTable = api.admin.tables[":id"].active.$patch as (input: { param: { id: string }; json: { active: boolean } }) => Promise<Response>;
+    const patchTable = api.admin.tables[":id"].active.$patch as (input: {
+      param: { id: string };
+      json: { active: boolean };
+    }) => Promise<Response>;
     const r = await patchTable({ param: { id }, json: { active } });
-    if (r.ok) await loadTables(); else setError("Não foi possível atualizar a mesa.");
+    if (r.ok) await loadTables();
+    else setError("Não foi possível atualizar a mesa.");
   }
 
   async function rotateTable(id: string) {
     const r = await api.admin.tables[":id"].rotate.$post({ param: { id } });
-    if (r.ok) await loadTables(); else setError("Não foi possível renovar o QR.");
+    if (r.ok) await loadTables();
+    else setError("Não foi possível renovar o QR.");
   }
 
   async function logout() {
@@ -172,7 +213,12 @@ export function App() {
   if (window.location.pathname.startsWith("/menu/")) {
     return <PublicMenuView token={window.location.pathname.split("/")[2] ?? ""} />;
   }
-  if (view === "checking") return <main><p>Verificando sessão…</p></main>;
+  if (view === "checking")
+    return (
+      <main>
+        <p>Verificando sessão…</p>
+      </main>
+    );
   if (view === "anonymous") {
     return (
       <LoginView
@@ -195,7 +241,14 @@ export function App() {
       return (
         <main className="capture-shell">
           <p>Carregando prato ou prato não encontrado.</p>
-          <button type="button" className="secondary" onClick={() => { setCapturingDishId(null); window.history.pushState(null, "", "/admin"); }}>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              setCapturingDishId(null);
+              window.history.pushState(null, "", "/admin");
+            }}
+          >
             Voltar aos pratos
           </button>
         </main>
@@ -204,7 +257,10 @@ export function App() {
     return (
       <DishCaptureFlow
         dish={selectedDish}
-        onBack={() => { setCapturingDishId(null); window.history.pushState(null, "", "/admin"); }}
+        onBack={() => {
+          setCapturingDishId(null);
+          window.history.pushState(null, "", "/admin");
+        }}
       />
     );
   }
@@ -226,12 +282,24 @@ export function App() {
       onChangeDraft={setDraft}
       onSaveDish={(e) => void saveDish(e)}
       onEditDish={(dish) => {
-        setDraft({ name: dish.name, description: dish.description, priceCents: dish.priceCents, category: dish.category, coverImageUrl: dish.coverImageUrl });
+        setDraft({
+          name: dish.name,
+          description: dish.description,
+          priceCents: dish.priceCents,
+          category: dish.category,
+          coverImageUrl: dish.coverImageUrl,
+        });
         setEditing(dish.id);
       }}
-      onCancelEdit={() => { setDraft(emptyDish); setEditing(null); }}
+      onCancelEdit={() => {
+        setDraft(emptyDish);
+        setEditing(null);
+      }}
       onDeactivateDish={(id) => void deactivate(id)}
-      onOpenCapture={(id) => { setCapturingDishId(id); window.history.pushState(null, "", `/admin/dishes/${id}/capture`); }}
+      onOpenCapture={(id) => {
+        setCapturingDishId(id);
+        window.history.pushState(null, "", `/admin/dishes/${id}/capture`);
+      }}
       onLogout={() => void logout()}
     />
   );

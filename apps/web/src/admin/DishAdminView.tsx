@@ -1,5 +1,11 @@
 import React from "react";
-import { dishCategories, type DishCategory, type DishDto, type DishInput, type TableDto } from "@cardapio/contracts";
+import {
+  dishCategories,
+  type DishCategory,
+  type DishDto,
+  type DishInput,
+  type TableDto,
+} from "@cardapio/contracts";
 import { TableAdminSection } from "./TableAdminSection";
 
 const categoryNames: Record<DishCategory, string> = {
@@ -77,14 +83,30 @@ export function DishAdminView({
         onToggleActive={onToggleTableActive}
         onRotate={onRotateTable}
       />
-      {error && <p className="error" role="alert">{error}</p>}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
       <section className="dish-layout">
         <form onSubmit={onSaveDish}>
           <h2>{editing ? "Editar prato" : "Novo prato"}</h2>
           <label htmlFor="name">Nome</label>
-          <input id="name" required maxLength={120} value={draft.name} onChange={(e) => onChangeDraft({ ...draft, name: e.target.value })} />
+          <input
+            id="name"
+            required
+            maxLength={120}
+            value={draft.name}
+            onChange={(e) => onChangeDraft({ ...draft, name: e.target.value })}
+          />
           <label htmlFor="description">Descrição</label>
-          <textarea id="description" maxLength={2000} rows={4} value={draft.description} onChange={(e) => onChangeDraft({ ...draft, description: e.target.value })} />
+          <textarea
+            id="description"
+            maxLength={2000}
+            rows={4}
+            value={draft.description}
+            onChange={(e) => onChangeDraft({ ...draft, description: e.target.value })}
+          />
           <label htmlFor="price">Preço (R$)</label>
           <input
             id="price"
@@ -94,20 +116,38 @@ export function DishAdminView({
             step="0.01"
             required
             value={(draft.priceCents / 100).toFixed(2)}
-            onChange={(e) => onChangeDraft({ ...draft, priceCents: Math.round(Number(e.target.value) * 100) })}
+            onChange={(e) =>
+              onChangeDraft({ ...draft, priceCents: Math.round(Number(e.target.value) * 100) })
+            }
           />
           <label htmlFor="category">Categoria</label>
-          <select id="category" value={draft.category} onChange={(e) => onChangeDraft({ ...draft, category: e.target.value as DishCategory })}>
+          <select
+            id="category"
+            value={draft.category}
+            onChange={(e) => onChangeDraft({ ...draft, category: e.target.value as DishCategory })}
+          >
             {dishCategories.map((category) => (
-              <option key={category} value={category}>{categoryNames[category]}</option>
+              <option key={category} value={category}>
+                {categoryNames[category]}
+              </option>
             ))}
           </select>
           <label htmlFor="image">URL da imagem de capa</label>
-          <input id="image" type="url" maxLength={2048} value={draft.coverImageUrl ?? ""} onChange={(e) => onChangeDraft({ ...draft, coverImageUrl: e.target.value || null })} />
+          <input
+            id="image"
+            type="url"
+            maxLength={2048}
+            value={draft.coverImageUrl ?? ""}
+            onChange={(e) => onChangeDraft({ ...draft, coverImageUrl: e.target.value || null })}
+          />
           <div className="actions">
-            <button type="submit" disabled={busy}>{editing ? "Salvar alterações" : "Criar prato"}</button>
+            <button type="submit" disabled={busy}>
+              {editing ? "Salvar alterações" : "Criar prato"}
+            </button>
             {editing && (
-              <button type="button" className="secondary" onClick={onCancelEdit}>Cancelar</button>
+              <button type="button" className="secondary" onClick={onCancelEdit}>
+                Cancelar
+              </button>
             )}
           </div>
         </form>
@@ -122,14 +162,26 @@ export function DishAdminView({
                   {dish.coverImageUrl && <img src={dish.coverImageUrl} alt="" />}
                   <div className="dish-info">
                     <strong>{dish.name}</strong>
-                    <span>{categoryNames[dish.category]} · {money(dish.priceCents)}{!dish.active && " · Desativado"}</span>
+                    <span>
+                      {categoryNames[dish.category]} · {money(dish.priceCents)}
+                      {!dish.active && " · Desativado"}
+                    </span>
                     <small>{dish.description}</small>
                   </div>
                   <div className="dish-actions">
-                    <button type="button" onClick={() => onOpenCapture(dish.id)}>Capturar 3D</button>
-                    <button className="secondary" type="button" onClick={() => onEditDish(dish)}>Editar</button>
+                    <button type="button" onClick={() => onOpenCapture(dish.id)}>
+                      Capturar 3D
+                    </button>
+                    <button className="secondary" type="button" onClick={() => onEditDish(dish)}>
+                      Editar
+                    </button>
                     {dish.active && (
-                      <button className="danger" type="button" disabled={busy} onClick={() => onDeactivateDish(dish.id)}>
+                      <button
+                        className="danger"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => onDeactivateDish(dish.id)}
+                      >
                         Desativar
                       </button>
                     )}

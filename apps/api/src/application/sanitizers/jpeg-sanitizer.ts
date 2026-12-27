@@ -2,7 +2,9 @@ import { CaptureDomainError } from "../../domain/capture.js";
 
 const JPEG_SOI = 0xffd8;
 const ICC_PROFILE_HEADER = Buffer.from("ICC_PROFILE\0", "ascii");
-const JPEG_SOF_MARKERS = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);
+const JPEG_SOF_MARKERS = new Set([
+  0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf,
+]);
 
 function findJpegEoiOffset(raw: Buffer, scanStart: number): number {
   for (let index = scanStart; index < raw.length - 1; index += 1) {
@@ -23,9 +25,11 @@ export function stripJpegMetadata(raw: Buffer): { buffer: Buffer; width: number;
   let foundSos = false;
 
   while (offset < raw.length) {
-    if (raw[offset] !== 0xff) throw new CaptureDomainError("invalid_image", "Malformed JPEG marker stream");
+    if (raw[offset] !== 0xff)
+      throw new CaptureDomainError("invalid_image", "Malformed JPEG marker stream");
     while (offset < raw.length && raw[offset] === 0xff) offset += 1;
-    if (offset >= raw.length) throw new CaptureDomainError("invalid_image", "Truncated JPEG marker");
+    if (offset >= raw.length)
+      throw new CaptureDomainError("invalid_image", "Truncated JPEG marker");
 
     const marker = raw[offset]!;
     offset += 1;
@@ -39,19 +43,22 @@ export function stripJpegMetadata(raw: Buffer): { buffer: Buffer; width: number;
       break;
     }
     if (marker === 0xda) {
-      if (offset + 2 > raw.length) throw new CaptureDomainError("invalid_image", "Truncated JPEG SOS header");
+      if (offset + 2 > raw.length)
+        throw new CaptureDomainError("invalid_image", "Truncated JPEG SOS header");
       const sosLength = raw.readUInt16BE(offset);
       if (sosLength < 2 || offset + sosLength > raw.length) {
         throw new CaptureDomainError("invalid_image", "Invalid JPEG SOS length");
       }
       const eoiIndex = findJpegEoiOffset(raw, offset + sosLength);
-      if (eoiIndex < 0) throw new CaptureDomainError("invalid_image", "Truncated JPEG missing end-of-image marker");
+      if (eoiIndex < 0)
+        throw new CaptureDomainError("invalid_image", "Truncated JPEG missing end-of-image marker");
       chunks.push(raw.subarray(offset - 2, eoiIndex + 2));
       foundSos = true;
       break;
     }
 
-    if (offset + 2 > raw.length) throw new CaptureDomainError("invalid_image", "Truncated JPEG segment length");
+    if (offset + 2 > raw.length)
+      throw new CaptureDomainError("invalid_image", "Truncated JPEG segment length");
     const segmentLength = raw.readUInt16BE(offset);
     if (segmentLength < 2 || offset + segmentLength > raw.length) {
       throw new CaptureDomainError("invalid_image", "Invalid JPEG segment bounds");
@@ -60,7 +67,8 @@ export function stripJpegMetadata(raw: Buffer): { buffer: Buffer; width: number;
     const payloadStart = offset + 2;
     const segmentEnd = offset + segmentLength;
     if (JPEG_SOF_MARKERS.has(marker)) {
-      if (segmentLength < 7) throw new CaptureDomainError("invalid_image", "Invalid JPEG SOF segment");
+      if (segmentLength < 7)
+        throw new CaptureDomainError("invalid_image", "Invalid JPEG SOF segment");
       height = raw.readUInt16BE(payloadStart + 1);
       width = raw.readUInt16BE(payloadStart + 3);
     }
@@ -68,7 +76,9 @@ export function stripJpegMetadata(raw: Buffer): { buffer: Buffer; width: number;
     const isApp2Icc =
       marker === 0xe2 &&
       segmentLength >= 2 + ICC_PROFILE_HEADER.length &&
-      raw.subarray(payloadStart, payloadStart + ICC_PROFILE_HEADER.length).equals(ICC_PROFILE_HEADER);
+      raw
+        .subarray(payloadStart, payloadStart + ICC_PROFILE_HEADER.length)
+        .equals(ICC_PROFILE_HEADER);
     const shouldStrip =
       marker === 0xe1 ||
       marker === 0xfe ||
@@ -79,7 +89,10 @@ export function stripJpegMetadata(raw: Buffer): { buffer: Buffer; width: number;
   }
 
   if (!foundSos || width <= 0 || height <= 0) {
-    throw new CaptureDomainError("invalid_image", "JPEG image is missing frame dimensions or scan data");
+    throw new CaptureDomainError(
+      "invalid_image",
+      "JPEG image is missing frame dimensions or scan data",
+    );
   }
   return { buffer: Buffer.concat(chunks), width, height };
 }

@@ -1,7 +1,4 @@
-import type {
-  AllowedCaptureMimeType,
-  CapturePhotoMetadataInput,
-} from "@cardapio/contracts";
+import type { AllowedCaptureMimeType, CapturePhotoMetadataInput } from "@cardapio/contracts";
 
 export type LocalDraftPhoto = {
   slotKey: string;
@@ -72,8 +69,9 @@ export class IndexedDbCaptureDraftStore implements CaptureDraftStore {
       return this.memoryFallback.get(dishId) ?? null;
     }
     try {
-      const result = await this.runTransaction<CaptureDraftRecord | undefined>("readonly", (store) =>
-        store.get(dishId),
+      const result = await this.runTransaction<CaptureDraftRecord | undefined>(
+        "readonly",
+        (store) => store.get(dishId),
       );
       return result ?? null;
     } catch {

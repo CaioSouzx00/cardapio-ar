@@ -18,7 +18,17 @@ export type AuthenticatedSession = {
 
 export interface AuthRepository {
   findUserByEmail(email: string): Promise<AdminUser | null>;
-  createSession(input: { userId: string; tokenHash: string; expiresAt: Date; idleExpiresAt: Date; totpStep: number }): Promise<boolean>;
-  findAndRenewSession(tokenHash: string, now: Date, nextIdleExpiry: Date): Promise<AuthenticatedSession | null>;
+  createSession(input: {
+    userId: string;
+    tokenHash: string;
+    expiresAt: Date;
+    idleExpiresAt: Date;
+    totpStep: number;
+  }): Promise<boolean>;
+  findAndRenewSession(
+    tokenHash: string,
+    now: Date,
+    nextIdleExpiry: Date,
+  ): Promise<AuthenticatedSession | null>;
   revokeSession(tokenHash: string): Promise<void>;
 }

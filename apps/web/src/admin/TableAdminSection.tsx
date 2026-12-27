@@ -22,7 +22,11 @@ export function TableAdminSection({
   const [qrById, setQrById] = React.useState<Record<string, string>>({});
 
   async function generateQr(table: TableDto) {
-    const value = await QRCode.toDataURL(table.publicUrl, { errorCorrectionLevel: "M", margin: 2, width: 320 });
+    const value = await QRCode.toDataURL(table.publicUrl, {
+      errorCorrectionLevel: "M",
+      margin: 2,
+      width: 320,
+    });
     setQrById((prev) => ({ ...prev, [table.id]: value }));
   }
 
@@ -31,7 +35,13 @@ export function TableAdminSection({
       <h2>Mesas e QR Codes</h2>
       <form onSubmit={onAddTable}>
         <label htmlFor="tableName">Nome ou número</label>
-        <input id="tableName" required maxLength={80} value={tableName} onChange={(e) => onChangeTableName(e.target.value)} />
+        <input
+          id="tableName"
+          required
+          maxLength={80}
+          value={tableName}
+          onChange={(e) => onChangeTableName(e.target.value)}
+        />
         <button type="submit">Cadastrar mesa</button>
       </form>
       <ul className="dish-list">
@@ -43,17 +53,29 @@ export function TableAdminSection({
               <a href={table.publicUrl}>{table.publicUrl}</a>
             </div>
             <div className="dish-actions">
-              <button type="button" className="secondary" onClick={() => void generateQr(table)}>Gerar QR</button>
-              <button type="button" className="secondary" onClick={() => onToggleActive(table.id, !table.active)}>
+              <button type="button" className="secondary" onClick={() => void generateQr(table)}>
+                Gerar QR
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => onToggleActive(table.id, !table.active)}
+              >
                 {table.active ? "Desativar" : "Ativar"}
               </button>
-              <button type="button" className="secondary" onClick={() => onRotate(table.id)}>Renovar URL</button>
+              <button type="button" className="secondary" onClick={() => onRotate(table.id)}>
+                Renovar URL
+              </button>
             </div>
             {qrById[table.id] && (
               <div className="dish-actions">
                 <img width="180" src={qrById[table.id]} alt={`QR Code da mesa ${table.name}`} />
-                <a download={`mesa-${table.name}.png`} href={qrById[table.id]}>Baixar QR</a>
-                <button type="button" onClick={() => window.print()}>Imprimir</button>
+                <a download={`mesa-${table.name}.png`} href={qrById[table.id]}>
+                  Baixar QR
+                </a>
+                <button type="button" onClick={() => window.print()}>
+                  Imprimir
+                </button>
               </div>
             )}
           </li>

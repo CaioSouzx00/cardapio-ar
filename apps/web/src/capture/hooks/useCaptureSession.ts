@@ -26,7 +26,11 @@ export type PrepChecklistState = {
   evenLighting: boolean;
 };
 
-const EMPTY_CHECKLIST: PrepChecklistState = { centered: false, cleanBackground: false, evenLighting: false };
+const EMPTY_CHECKLIST: PrepChecklistState = {
+  centered: false,
+  cleanBackground: false,
+  evenLighting: false,
+};
 
 export function useCaptureSession(
   dishId: string,
@@ -40,7 +44,10 @@ export function useCaptureSession(
   const [captureError, setCaptureError] = React.useState("");
   const [flashSuccess, setFlashSuccess] = React.useState("");
   const [submitting, setSubmitting] = React.useState(false);
-  const [uploadProgress, setUploadProgress] = React.useState<{ current: number; total: number } | null>(null);
+  const [uploadProgress, setUploadProgress] = React.useState<{
+    current: number;
+    total: number;
+  } | null>(null);
 
   const draft = useCaptureDraft(dishId, draftStore, captureApi, CAPTURE_REQUIRED_SLOTS[0]!.slotKey);
 
@@ -54,7 +61,12 @@ export function useCaptureSession(
   const validation = React.useMemo(
     () =>
       evaluateCaptureProtocol(
-        photoList.map((p) => ({ slotKey: p.slotKey, angleGroup: p.metadata.angleGroup, width: p.width, height: p.height })),
+        photoList.map((p) => ({
+          slotKey: p.slotKey,
+          angleGroup: p.metadata.angleGroup,
+          width: p.width,
+          height: p.height,
+        })),
       ),
     [photoList],
   );
@@ -101,23 +113,29 @@ export function useCaptureSession(
     [draft, retakeReturnToReview],
   );
 
-  const removePhoto = React.useCallback((slotKey: string) => {
-    draft.setPhotos((prev) => {
-      const next = { ...prev };
-      delete next[slotKey];
-      return next;
-    });
-    setFlashSuccess("");
-    setCaptureError("");
-  }, [draft]);
+  const removePhoto = React.useCallback(
+    (slotKey: string) => {
+      draft.setPhotos((prev) => {
+        const next = { ...prev };
+        delete next[slotKey];
+        return next;
+      });
+      setFlashSuccess("");
+      setCaptureError("");
+    },
+    [draft],
+  );
 
-  const startRetake = React.useCallback((slotKey: string) => {
-    draft.setActiveSlotKey(slotKey);
-    setRetakeReturnToReview(true);
-    setCaptureError("");
-    setFlashSuccess("");
-    setStep("camera");
-  }, [draft]);
+  const startRetake = React.useCallback(
+    (slotKey: string) => {
+      draft.setActiveSlotKey(slotKey);
+      setRetakeReturnToReview(true);
+      setCaptureError("");
+      setFlashSuccess("");
+      setStep("camera");
+    },
+    [draft],
+  );
 
   const discardDraft = React.useCallback(async () => {
     draft.setPhotos({});

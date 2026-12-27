@@ -10,9 +10,14 @@ export function useRearCamera() {
   const [cameraError, setCameraError] = React.useState("");
   const [cameraReady, setCameraReady] = React.useState(false);
   const [interrupted, setInterrupted] = React.useState(false);
-  const [streamResolution, setStreamResolution] = React.useState<{ width: number; height: number } | null>(null);
+  const [streamResolution, setStreamResolution] = React.useState<{
+    width: number;
+    height: number;
+  } | null>(null);
   const [viewportOrientation, setViewportOrientation] = React.useState<"portrait" | "landscape">(
-    typeof window !== "undefined" && window.innerWidth > window.innerHeight ? "landscape" : "portrait",
+    typeof window !== "undefined" && window.innerWidth > window.innerHeight
+      ? "landscape"
+      : "portrait",
   );
 
   const videoRef = React.useRef<HTMLVideoElement | null>(null);

@@ -24,11 +24,7 @@ export function CaptureSlotCard({
     <article className={`slot-card ${photo ? "filled" : "missing"}`}>
       <div className="slot-thumb">
         {photo && thumbnailUrl ? (
-          <button
-            type="button"
-            className="thumb-button"
-            onClick={() => onPreview(slotKey)}
-          >
+          <button type="button" className="thumb-button" onClick={() => onPreview(slotKey)}>
             <img src={thumbnailUrl} alt={label} />
           </button>
         ) : (
@@ -45,19 +41,11 @@ export function CaptureSlotCard({
           <small>Posição obrigatória faltante</small>
         )}
         <div className="slot-actions">
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => onRetake(slotKey)}
-          >
+          <button type="button" className="secondary" onClick={() => onRetake(slotKey)}>
             {photo ? "Refazer" : "Capturar"}
           </button>
           {photo && (
-            <button
-              type="button"
-              className="danger"
-              onClick={() => onRemove(slotKey)}
-            >
+            <button type="button" className="danger" onClick={() => onRemove(slotKey)}>
               Remover
             </button>
           )}

@@ -29,9 +29,25 @@ export function LoginView({
       <h1>Acessar painel</h1>
       <form onSubmit={onSubmit}>
         <label htmlFor="email">E-mail</label>
-        <input id="email" type="email" autoComplete="username" required maxLength={254} value={email} onChange={(e) => onChangeEmail(e.target.value)} />
+        <input
+          id="email"
+          type="email"
+          autoComplete="username"
+          required
+          maxLength={254}
+          value={email}
+          onChange={(e) => onChangeEmail(e.target.value)}
+        />
         <label htmlFor="password">Senha</label>
-        <input id="password" type="password" autoComplete="current-password" required maxLength={1024} value={password} onChange={(e) => onChangePassword(e.target.value)} />
+        <input
+          id="password"
+          type="password"
+          autoComplete="current-password"
+          required
+          maxLength={1024}
+          value={password}
+          onChange={(e) => onChangePassword(e.target.value)}
+        />
         <label htmlFor="totpCode">Código do autenticador</label>
         <input
           id="totpCode"
@@ -43,8 +59,14 @@ export function LoginView({
           value={totpCode}
           onChange={(e) => onChangeTotpCode(e.target.value.replace(/\D/g, ""))}
         />
-        {error && <p className="error" role="alert">{error}</p>}
-        <button type="submit" disabled={busy}>{busy ? "Entrando…" : "Entrar"}</button>
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        <button type="submit" disabled={busy}>
+          {busy ? "Entrando…" : "Entrar"}
+        </button>
       </form>
     </main>
   );

@@ -9,12 +9,7 @@ import {
 } from "@cardapio/contracts";
 
 export type CameraUnavailableReason =
-  | "insecure_context"
-  | "unsupported"
-  | "permission_denied"
-  | "not_found"
-  | "in_use"
-  | "unknown";
+  "insecure_context" | "unsupported" | "permission_denied" | "not_found" | "in_use" | "unknown";
 
 export type CapturedFrameResult = {
   blob: Blob;
@@ -33,7 +28,9 @@ type DecodedImage = {
   close: () => void;
 };
 
-type ImageCaptureConstructor = new (track: MediaStreamTrack) => {
+type ImageCaptureConstructor = new (
+  track: MediaStreamTrack,
+) => {
   takePhoto?: () => Promise<Blob>;
 };
 
@@ -107,7 +104,11 @@ export function stopMediaStream(stream: MediaStream | null): void {
   }
 }
 
-async function encodeSourceAsJpeg(source: CanvasImageSource, width: number, height: number): Promise<Blob> {
+async function encodeSourceAsJpeg(
+  source: CanvasImageSource,
+  width: number,
+  height: number,
+): Promise<Blob> {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;

@@ -20,7 +20,9 @@ export const captureSlotKeySchema = z
   .string()
   .regex(/^(ring_low_(0[1-9]|1[0-9]|20)|ring_high_(0[1-9]|1[0-2])|top_0[1-4])$/);
 
-export function parseCaptureSlotKey(slotKey: string): { angleGroup: CaptureAngleGroup; slotIndex: number } | null {
+export function parseCaptureSlotKey(
+  slotKey: string,
+): { angleGroup: CaptureAngleGroup; slotIndex: number } | null {
   const parsed = captureSlotKeySchema.safeParse(slotKey);
   if (!parsed.success) return null;
   const separator = slotKey.lastIndexOf("_");

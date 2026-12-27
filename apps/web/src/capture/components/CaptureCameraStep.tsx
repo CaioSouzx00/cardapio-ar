@@ -85,11 +85,14 @@ export function CaptureCameraStep({
       <div className="stage-top-bar">
         <div className="progress-meta">
           <span>
-            Progresso: <strong>{validation.totalCaptured}</strong> / {CAPTURE_PROTOCOL_RULES.minTotalPhotos} mín.
+            Progresso: <strong>{validation.totalCaptured}</strong> /{" "}
+            {CAPTURE_PROTOCOL_RULES.minTotalPhotos} mín.
           </span>
           <span className="orientation-chip">
             {camera.viewportOrientation === "portrait" ? "Retrato" : "Paisagem"}
-            {camera.streamResolution ? ` · ${camera.streamResolution.width}×${camera.streamResolution.height}` : ""}
+            {camera.streamResolution
+              ? ` · ${camera.streamResolution.width}×${camera.streamResolution.height}`
+              : ""}
           </span>
         </div>
         <div
@@ -161,7 +164,11 @@ export function CaptureCameraStep({
               <button type="button" onClick={() => void camera.startCamera()}>
                 Tentar câmera novamente
               </button>
-              <button type="button" className="secondary" onClick={() => fileInputRef.current?.click()}>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => fileInputRef.current?.click()}
+              >
                 Usar foto do aparelho
               </button>
             </div>

@@ -49,7 +49,10 @@ export function nextPendingSlotKey(
   return pending ? pending.slotKey : CAPTURE_REQUIRED_SLOTS[0]!.slotKey;
 }
 
-export function nextExtraSlotKey(photos: Record<string, LocalDraftPhoto>, group: CaptureAngleGroup): string | null {
+export function nextExtraSlotKey(
+  photos: Record<string, LocalDraftPhoto>,
+  group: CaptureAngleGroup,
+): string | null {
   const groupSpec = CAPTURE_PROTOCOL_RULES.groups[group];
   for (let index = groupSpec.minPhotos + 1; index <= groupSpec.maxPhotos; index += 1) {
     const key = formatCaptureSlotKey(group, index);

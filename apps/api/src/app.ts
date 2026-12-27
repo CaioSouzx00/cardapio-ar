@@ -41,7 +41,9 @@ export function createApp(
   captureDependencies?: CaptureDependencies,
 ) {
   const app = new Hono<AppEnvironment>();
-  const sessionCookieName = dependencies.secureCookies ? "__Host-cardapio_session" : "cardapio_session";
+  const sessionCookieName = dependencies.secureCookies
+    ? "__Host-cardapio_session"
+    : "cardapio_session";
 
   app.onError(mapApiErrorToResponse);
 
@@ -59,7 +61,11 @@ export function createApp(
       new Date(now.getTime() + SESSION_IDLE_MS),
     );
     if (!session) {
-      deleteCookie(c, sessionCookieName, { path: "/", secure: dependencies.secureCookies, sameSite: "Lax" });
+      deleteCookie(c, sessionCookieName, {
+        path: "/",
+        secure: dependencies.secureCookies,
+        sameSite: "Lax",
+      });
       return c.json({ error: "session_expired" }, 401);
     }
     c.set("session", session);
@@ -89,7 +95,11 @@ export function createApp(
     },
     requireSession,
   );
-  const tableRoutes = createTableRoutes(tableRepository, dependencies.publicAppOrigin, requireSession);
+  const tableRoutes = createTableRoutes(
+    tableRepository,
+    dependencies.publicAppOrigin,
+    requireSession,
+  );
   const dishRoutes = createDishRoutes(dishes, requireSession);
   const captureRoutes = createCaptureRoutes(captures, requireSession);
 

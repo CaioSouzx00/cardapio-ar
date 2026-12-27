@@ -35,15 +35,23 @@ export function CapturePrepStep({
       <div className="prep-grid">
         <article className="prep-card">
           <h3>1. Prato e distância</h3>
-          <p>Coloque o prato no centro da mesa, sem talheres ou embalagens em volta. Mantenha sempre a mesma distância.</p>
+          <p>
+            Coloque o prato no centro da mesa, sem talheres ou embalagens em volta. Mantenha sempre
+            a mesma distância.
+          </p>
         </article>
         <article className="prep-card">
           <h3>2. Fundo simples</h3>
-          <p>Prefira mesa fosca e neutra. Evite superfícies espelhadas ou fundos muito estampados.</p>
+          <p>
+            Prefira mesa fosca e neutra. Evite superfícies espelhadas ou fundos muito estampados.
+          </p>
         </article>
         <article className="prep-card">
           <h3>3. Luz uniforme e lente limpa</h3>
-          <p>Use luz difusa por igual, sem janela forte atrás do prato e sem sombra do celular. Limpe a lente antes de iniciar.</p>
+          <p>
+            Use luz difusa por igual, sem janela forte atrás do prato e sem sombra do celular. Limpe
+            a lente antes de iniciar.
+          </p>
         </article>
       </div>
 
@@ -53,7 +61,9 @@ export function CapturePrepStep({
           <input
             type="checkbox"
             checked={prepChecks.centered}
-            onChange={(event) => onChangePrepChecks({ ...prepChecks, centered: event.target.checked })}
+            onChange={(event) =>
+              onChangePrepChecks({ ...prepChecks, centered: event.target.checked })
+            }
           />
           <span>Prato centralizado em superfície firme e livre ao redor</span>
         </label>
@@ -61,7 +71,9 @@ export function CapturePrepStep({
           <input
             type="checkbox"
             checked={prepChecks.cleanBackground}
-            onChange={(event) => onChangePrepChecks({ ...prepChecks, cleanBackground: event.target.checked })}
+            onChange={(event) =>
+              onChangePrepChecks({ ...prepChecks, cleanBackground: event.target.checked })
+            }
           />
           <span>Fundo simples, sem reflexos ou objetos extras</span>
         </label>
@@ -69,7 +81,9 @@ export function CapturePrepStep({
           <input
             type="checkbox"
             checked={prepChecks.evenLighting}
-            onChange={(event) => onChangePrepChecks({ ...prepChecks, evenLighting: event.target.checked })}
+            onChange={(event) =>
+              onChangePrepChecks({ ...prepChecks, evenLighting: event.target.checked })
+            }
           />
           <span>Iluminação uniforme e lente da câmera limpa</span>
         </label>
