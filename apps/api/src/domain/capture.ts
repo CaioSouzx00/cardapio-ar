@@ -1,11 +1,14 @@
 import type {
   AllowedCaptureMimeType,
+  CAPTURE_OUTBOX_EVENT_TYPE,
+  CAPTURE_PROTOCOL_VERSION,
   CaptureAngleGroup,
   CaptureOrientation,
+  CaptureProcessingJobPayload,
+  CaptureProcessingStatus,
   CaptureSource,
   CaptureStatus,
   CaptureValidationResult,
-  CAPTURE_PROTOCOL_VERSION,
 } from "@cardapio/contracts";
 
 export type DishCapturePhoto = {
@@ -31,6 +34,36 @@ export type DishCapturePhoto = {
   updatedAt: Date;
 };
 
+export type CaptureProcessingJob = {
+  id: string;
+  restaurantId: string;
+  dishId: string;
+  captureId: string;
+  status: CaptureProcessingStatus;
+  attemptCount: number;
+  maxAttempts: number;
+  workerId: string | null;
+  queuedAt: Date;
+  startedAt: Date | null;
+  lastHeartbeatAt: Date | null;
+  finishedAt: Date | null;
+  durationMs: number | null;
+  failureCode: string | null;
+  failureReason: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+export type CaptureOutboxEvent = {
+  id: string;
+  restaurantId: string;
+  aggregateId: string;
+  eventType: typeof CAPTURE_OUTBOX_EVENT_TYPE;
+  payload: CaptureProcessingJobPayload;
+  attempts: number;
+  maxAttempts: number;
+};
+
 export type DishCapture = {
   id: string;
   restaurantId: string;
@@ -42,6 +75,7 @@ export type DishCapture = {
   createdAt: Date;
   updatedAt: Date;
   photos: DishCapturePhoto[];
+  processingJob: CaptureProcessingJob | null;
 };
 
 export type UpsertCapturePhotoRecord = {
@@ -76,15 +110,25 @@ export type DeletePhotoResult =
   | { kind: "locked" };
 
 export type SubmitCaptureResult =
-  | { kind: "submitted"; capture: DishCapture }
+  | {
+      kind: "submitted";
+      capture: DishCapture;
+      outboxEvent: CaptureOutboxEvent | null;
+      created: boolean;
+    }
   | { kind: "not_found" }
-  | { kind: "already_submitted" }
+  | { kind: "locked" }
   | { kind: "incomplete"; validation: CaptureValidationResult };
 
 export interface CaptureRepository {
   dishExists(restaurantId: string, dishId: string): Promise<boolean>;
   listByDish(restaurantId: string, dishId: string): Promise<DishCapture[]>;
   findById(restaurantId: string, dishId: string, captureId: string): Promise<DishCapture | null>;
+  findProcessingJob(
+    restaurantId: string,
+    dishId: string,
+    captureId: string,
+  ): Promise<CaptureProcessingJob | null>;
   createOrResumeDraft(
     restaurantId: string,
     dishId: string,
@@ -108,6 +152,10 @@ export interface CaptureRepository {
     captureId: string,
     photoId: string,
   ): Promise<DishCapturePhoto | null>;
+}
+
+export interface CaptureOutboxDispatcher {
+  dispatchPendingEvent(event: CaptureOutboxEvent): Promise<void>;
 }
 
 export interface PhotoStorage {

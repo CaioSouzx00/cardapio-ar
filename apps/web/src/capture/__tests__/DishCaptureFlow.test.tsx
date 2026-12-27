@@ -1,6 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CAPTURE_REQUIRED_SLOTS } from "@cardapio/contracts";
+import {
+  CAPTURE_REQUIRED_SLOTS,
+  type CaptureProcessingJobDto,
+  type CaptureSessionDto,
+} from "@cardapio/contracts";
 import { CaptureApiError } from "../services/capture-client";
 import { DishCaptureFlow } from "../DishCaptureFlow";
 import type { LocalDraftPhoto } from "../services/draft-storage";
@@ -210,5 +214,145 @@ describe("DishCaptureFlow mobile-first guided capture", () => {
       expect(screen.getByRole("alert").textContent).toContain("O servidor bloqueou o envio"),
     );
     expect(store.removed).toBe(false);
+  });
+
+  it("polls processing job status asynchronously after submit and renders completion or failure details", async () => {
+    const store = new MemoryDraftStore();
+    const photos: Record<string, LocalDraftPhoto> = {};
+    for (const slot of CAPTURE_REQUIRED_SLOTS) photos[slot.slotKey] = makeDraftPhoto(slot.slotKey);
+    store.record = {
+      dishId: TEST_DISH.id,
+      serverCaptureId: null,
+      checklistConfirmed: true,
+      activeSlotKey: "top_02",
+      photos,
+      updatedAt: "2026-12-25T12:00:00.000Z",
+    };
+
+    const api = createFakeCaptureApi();
+    let pollStep = 0;
+    api.getCaptureProcessingJob = vi.fn(async (): Promise<CaptureProcessingJobDto> => {
+      pollStep += 1;
+      if (pollStep === 1) {
+        return {
+          id: "77777777-7777-4777-8777-000000000001",
+          captureId: "55555555-5555-4555-8555-000000000001",
+          dishId: TEST_DISH.id,
+          status: "processing",
+          attemptCount: 1,
+          maxAttempts: 5,
+          queuedAt: "2026-12-25T12:10:00.000Z",
+          startedAt: "2026-12-25T12:10:01.000Z",
+          lastHeartbeatAt: "2026-12-25T12:10:02.000Z",
+          finishedAt: null,
+          durationMs: null,
+          failureCode: null,
+          failureReason: null,
+          updatedAt: "2026-12-25T12:10:02.000Z",
+        };
+      }
+      return {
+        id: "77777777-7777-4777-8777-000000000001",
+        captureId: "55555555-5555-4555-8555-000000000001",
+        dishId: TEST_DISH.id,
+        status: "succeeded",
+        attemptCount: 1,
+        maxAttempts: 5,
+        queuedAt: "2026-12-25T12:10:00.000Z",
+        startedAt: "2026-12-25T12:10:01.000Z",
+        lastHeartbeatAt: "2026-12-25T12:10:03.000Z",
+        finishedAt: "2026-12-25T12:10:03.000Z",
+        durationMs: 2400,
+        failureCode: null,
+        failureReason: null,
+        updatedAt: "2026-12-25T12:10:03.000Z",
+      };
+    });
+
+    render(
+      <DishCaptureFlow
+        dish={TEST_DISH}
+        onBack={vi.fn()}
+        draftStore={store}
+        captureApi={api}
+        jobPollIntervalMs={20}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Revisar (20)" })).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Revisar (20)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Enviar conjunto de fotos" }));
+
+    await waitFor(() => expect(screen.getByText("Na fila")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Processando")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Concluído")).toBeTruthy());
+    expect(screen.getByText("Duração: 2.4 s")).toBeTruthy();
+
+    const callsAtCompletion = vi.mocked(api.getCaptureProcessingJob).mock.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(vi.mocked(api.getCaptureProcessingJob).mock.calls.length).toBe(callsAtCompletion);
+  });
+
+  it("displays failed processing job status and failure reason in submitted capture history", async () => {
+    const api = createFakeCaptureApi();
+    api.listDishCaptures = vi.fn(
+      async (): Promise<CaptureSessionDto[]> => [
+        {
+          id: "55555555-5555-4555-8555-000000000009",
+          dishId: TEST_DISH.id,
+          status: "submitted",
+          protocolVersion: "v1",
+          createdAt: "2026-12-25T12:00:00.000Z",
+          updatedAt: "2026-12-25T12:10:00.000Z",
+          submittedAt: "2026-12-25T12:10:00.000Z",
+          photos: [],
+          validation: {
+            complete: true,
+            totalCaptured: 20,
+            minTotalPhotos: 20,
+            maxTotalPhotos: 36,
+            missingRequiredSlots: [],
+            invalidResolutionSlots: [],
+            exceedsMaxPhotos: false,
+            groupProgress: {
+              ring_low: { captured: 12, required: 12, missingSlots: [] },
+              ring_high: { captured: 6, required: 6, missingSlots: [] },
+              top: { captured: 2, required: 2, missingSlots: [] },
+            },
+          },
+          processingJob: {
+            id: "77777777-7777-4777-8777-000000000009",
+            captureId: "55555555-5555-4555-8555-000000000009",
+            dishId: TEST_DISH.id,
+            status: "failed",
+            attemptCount: 5,
+            maxAttempts: 5,
+            queuedAt: "2026-12-25T12:10:00.000Z",
+            startedAt: "2026-12-25T12:10:01.000Z",
+            lastHeartbeatAt: "2026-12-25T12:15:00.000Z",
+            finishedAt: "2026-12-25T12:15:00.000Z",
+            durationMs: 299000,
+            failureCode: "processing_timeout",
+            failureReason: "O processamento excedeu o tempo limite configurado.",
+            updatedAt: "2026-12-25T12:15:00.000Z",
+          },
+        },
+      ],
+    );
+
+    render(
+      <DishCaptureFlow
+        dish={TEST_DISH}
+        onBack={vi.fn()}
+        draftStore={new MemoryDraftStore()}
+        captureApi={api}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByText("Falhou")).toBeTruthy());
+    expect(screen.getByText("Tentativas: 5/5")).toBeTruthy();
+    expect(
+      screen.getByText("Motivo da falha: O processamento excedeu o tempo limite configurado."),
+    ).toBeTruthy();
   });
 });

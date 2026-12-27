@@ -1,6 +1,14 @@
 import type { Pool, PoolClient } from "pg";
-import { CAPTURE_PROTOCOL_RULES, evaluateCaptureProtocol } from "@cardapio/contracts";
+import {
+  CAPTURE_JOB_DEFAULT_MAX_ATTEMPTS,
+  CAPTURE_OUTBOX_DEFAULT_MAX_ATTEMPTS,
+  CAPTURE_OUTBOX_EVENT_TYPE,
+  CAPTURE_PROTOCOL_RULES,
+  captureProcessingJobPayloadSchema,
+  evaluateCaptureProtocol,
+} from "@cardapio/contracts";
 import type {
+  CaptureProcessingJob,
   CaptureRepository,
   DeletePhotoResult,
   DishCapture,
@@ -11,10 +19,16 @@ import type {
 } from "../domain/capture.js";
 import {
   CAPTURE_COLUMNS,
+  JOB_COLUMNS,
+  OUTBOX_COLUMNS,
   PHOTO_COLUMNS,
   mapCaptureRow,
+  mapJobRow,
+  mapOutboxRow,
   mapPhotoRow,
   type CaptureRow,
+  type JobRow,
+  type OutboxRow,
   type PhotoRow,
 } from "./capture-row-mapper.js";
 
@@ -63,6 +77,77 @@ export class PostgresCaptureRepository implements CaptureRepository {
     return result.rows.map(mapPhotoRow);
   }
 
+  private async loadJob(
+    client: Pool | PoolClient,
+    restaurantId: string,
+    captureId: string,
+  ): Promise<CaptureProcessingJob | null> {
+    const result = await client.query<JobRow>(
+      `SELECT ${JOB_COLUMNS} FROM capture_processing_jobs WHERE restaurant_id = $1 AND capture_id = $2`,
+      [restaurantId, captureId],
+    );
+    return result.rows[0] ? mapJobRow(result.rows[0]) : null;
+  }
+
+  private async ensureJobAndOutboxInTransaction(
+    client: PoolClient,
+    captureRow: CaptureRow,
+  ): Promise<{
+    job: CaptureProcessingJob;
+    outboxEvent: ReturnType<typeof mapOutboxRow> | null;
+  }> {
+    await client.query(
+      `INSERT INTO capture_processing_jobs (
+         restaurant_id, dish_id, capture_id, status, attempt_count, max_attempts
+       ) VALUES ($1, $2, $3, 'queued', 0, $4)
+       ON CONFLICT (capture_id) DO NOTHING`,
+      [
+        captureRow.restaurant_id,
+        captureRow.dish_id,
+        captureRow.id,
+        CAPTURE_JOB_DEFAULT_MAX_ATTEMPTS,
+      ],
+    );
+
+    const jobResult = await client.query<JobRow>(
+      `SELECT ${JOB_COLUMNS} FROM capture_processing_jobs WHERE restaurant_id = $1 AND capture_id = $2`,
+      [captureRow.restaurant_id, captureRow.id],
+    );
+    const job = mapJobRow(jobResult.rows[0]!);
+
+    const payload = captureProcessingJobPayloadSchema.parse({
+      jobId: job.id,
+      captureId: captureRow.id,
+      dishId: captureRow.dish_id,
+      restaurantId: captureRow.restaurant_id,
+      protocolVersion: captureRow.protocol_version,
+    });
+
+    await client.query(
+      `INSERT INTO capture_outbox_events (
+         restaurant_id, aggregate_type, aggregate_id, event_type, payload, status, max_attempts
+       ) VALUES ($1, 'capture_processing_job', $2, $3, $4::jsonb, 'pending', $5)
+       ON CONFLICT (aggregate_id, event_type) DO NOTHING`,
+      [
+        captureRow.restaurant_id,
+        job.id,
+        CAPTURE_OUTBOX_EVENT_TYPE,
+        JSON.stringify(payload),
+        CAPTURE_OUTBOX_DEFAULT_MAX_ATTEMPTS,
+      ],
+    );
+
+    const outboxResult = await client.query<OutboxRow>(
+      `SELECT ${OUTBOX_COLUMNS} FROM capture_outbox_events WHERE aggregate_id = $1 AND event_type = $2 AND status = 'pending'`,
+      [job.id, CAPTURE_OUTBOX_EVENT_TYPE],
+    );
+
+    return {
+      job,
+      outboxEvent: outboxResult.rows[0] ? mapOutboxRow(outboxResult.rows[0]) : null,
+    };
+  }
+
   async dishExists(restaurantId: string, dishId: string): Promise<boolean> {
     const result = await this.pool.query(
       "SELECT 1 FROM dishes WHERE restaurant_id = $1 AND id = $2",
@@ -78,17 +163,32 @@ export class PostgresCaptureRepository implements CaptureRepository {
     );
     if (capturesResult.rows.length === 0) return [];
 
-    const photosResult = await this.pool.query<PhotoRow>(
-      `SELECT ${PHOTO_COLUMNS} FROM dish_capture_photos WHERE restaurant_id = $1 AND dish_id = $2 ORDER BY angle_group, slot_index, created_at`,
-      [restaurantId, dishId],
-    );
+    const [photosResult, jobsResult] = await Promise.all([
+      this.pool.query<PhotoRow>(
+        `SELECT ${PHOTO_COLUMNS} FROM dish_capture_photos WHERE restaurant_id = $1 AND dish_id = $2 ORDER BY angle_group, slot_index, created_at`,
+        [restaurantId, dishId],
+      ),
+      this.pool.query<JobRow>(
+        `SELECT ${JOB_COLUMNS} FROM capture_processing_jobs WHERE restaurant_id = $1 AND dish_id = $2`,
+        [restaurantId, dishId],
+      ),
+    ]);
+
     const photosByCapture = new Map<string, DishCapturePhoto[]>();
     for (const row of photosResult.rows) {
       const list = photosByCapture.get(row.capture_id) ?? [];
       list.push(mapPhotoRow(row));
       photosByCapture.set(row.capture_id, list);
     }
-    return capturesResult.rows.map((row) => mapCaptureRow(row, photosByCapture.get(row.id) ?? []));
+
+    const jobsByCapture = new Map<string, CaptureProcessingJob>();
+    for (const row of jobsResult.rows) {
+      jobsByCapture.set(row.capture_id, mapJobRow(row));
+    }
+
+    return capturesResult.rows.map((row) =>
+      mapCaptureRow(row, photosByCapture.get(row.id) ?? [], jobsByCapture.get(row.id) ?? null),
+    );
   }
 
   async findById(
@@ -101,7 +201,24 @@ export class PostgresCaptureRepository implements CaptureRepository {
       [restaurantId, dishId, captureId],
     );
     const row = result.rows[0];
-    return row ? mapCaptureRow(row, await this.loadPhotos(this.pool, restaurantId, row.id)) : null;
+    if (!row) return null;
+    const [photos, job] = await Promise.all([
+      this.loadPhotos(this.pool, restaurantId, row.id),
+      this.loadJob(this.pool, restaurantId, row.id),
+    ]);
+    return mapCaptureRow(row, photos, job);
+  }
+
+  async findProcessingJob(
+    restaurantId: string,
+    dishId: string,
+    captureId: string,
+  ): Promise<CaptureProcessingJob | null> {
+    const result = await this.pool.query<JobRow>(
+      `SELECT ${JOB_COLUMNS} FROM capture_processing_jobs WHERE restaurant_id = $1 AND dish_id = $2 AND capture_id = $3`,
+      [restaurantId, dishId, captureId],
+    );
+    return result.rows[0] ? mapJobRow(result.rows[0]) : null;
   }
 
   async createOrResumeDraft(
@@ -249,10 +366,23 @@ export class PostgresCaptureRepository implements CaptureRepository {
     return this.withTransaction<SubmitCaptureResult>(async (client) => {
       const captureRow = await this.lockCaptureForUpdate(client, restaurantId, dishId, captureId);
       if (!captureRow) return { commit: false, value: { kind: "not_found" } };
-      if (captureRow.status !== "draft")
-        return { commit: false, value: { kind: "already_submitted" } };
+      if (captureRow.status === "archived") return { commit: false, value: { kind: "locked" } };
 
       const photos = await this.loadPhotos(client, restaurantId, captureId);
+
+      if (captureRow.status === "submitted") {
+        const { job, outboxEvent } = await this.ensureJobAndOutboxInTransaction(client, captureRow);
+        return {
+          commit: true,
+          value: {
+            kind: "submitted",
+            capture: mapCaptureRow(captureRow, photos, job),
+            outboxEvent,
+            created: false,
+          },
+        };
+      }
+
       const validation = evaluateCaptureProtocol(
         photos.map((p) => ({
           slotKey: p.slotKey,
@@ -263,13 +393,20 @@ export class PostgresCaptureRepository implements CaptureRepository {
       );
       if (!validation.complete) return { commit: false, value: { kind: "incomplete", validation } };
 
-      const submitted = await client.query<CaptureRow>(
+      const submittedResult = await client.query<CaptureRow>(
         `UPDATE dish_captures SET status = 'submitted', submitted_at = now(), updated_at = now() WHERE restaurant_id = $1 AND id = $2 RETURNING ${CAPTURE_COLUMNS}`,
         [restaurantId, captureId],
       );
+      const submittedRow = submittedResult.rows[0]!;
+      const { job, outboxEvent } = await this.ensureJobAndOutboxInTransaction(client, submittedRow);
       return {
         commit: true,
-        value: { kind: "submitted", capture: mapCaptureRow(submitted.rows[0]!, photos) },
+        value: {
+          kind: "submitted",
+          capture: mapCaptureRow(submittedRow, photos, job),
+          outboxEvent,
+          created: true,
+        },
       };
     });
   }

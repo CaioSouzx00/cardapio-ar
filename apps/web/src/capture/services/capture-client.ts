@@ -3,6 +3,7 @@ import type { ApiType } from "@cardapio/api/client";
 import {
   capturePhotoMetadataSchema,
   type CapturePhotoMetadataInput,
+  type CaptureProcessingJobDto,
   type CaptureSessionDto,
   type CaptureValidationResult,
 } from "@cardapio/contracts";
@@ -116,12 +117,24 @@ export function deleteCapturePhotoSlot(
   );
 }
 
+export function getCaptureProcessingJob(
+  dishId: string,
+  captureId: string,
+): Promise<CaptureProcessingJobDto> {
+  return requestCaptureJson(
+    rpc.admin.dishes[":id"].captures[":captureId"].job.$get({
+      param: { id: dishId, captureId },
+    }),
+  );
+}
+
 export type CaptureClientApi = {
   listDishCaptures: typeof listDishCaptures;
   createOrResumeServerCapture: typeof createOrResumeServerCapture;
   uploadCapturePhotoSlot: typeof uploadCapturePhotoSlot;
   deleteCapturePhotoSlot: typeof deleteCapturePhotoSlot;
   submitServerCapture: typeof submitServerCapture;
+  getCaptureProcessingJob: typeof getCaptureProcessingJob;
 };
 
 export const defaultCaptureClientApi: CaptureClientApi = {
@@ -130,6 +143,7 @@ export const defaultCaptureClientApi: CaptureClientApi = {
   uploadCapturePhotoSlot,
   deleteCapturePhotoSlot,
   submitServerCapture,
+  getCaptureProcessingJob,
 };
 
 export function submitServerCapture(dishId: string, captureId: string): Promise<CaptureSessionDto> {

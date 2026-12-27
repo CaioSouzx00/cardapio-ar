@@ -8,6 +8,8 @@ import {
 } from "@cardapio/contracts";
 import {
   CaptureDomainError,
+  type CaptureOutboxDispatcher,
+  type CaptureProcessingJob,
   type CaptureRepository,
   type DishCapture,
   type DishCapturePhoto,
@@ -19,6 +21,7 @@ export class CaptureUseCases {
   constructor(
     private readonly repository: CaptureRepository,
     private readonly storage: PhotoStorage,
+    private readonly outboxDispatcher?: CaptureOutboxDispatcher,
   ) {}
 
   async listByDish(restaurantId: string, dishId: string): Promise<DishCapture[] | null> {
@@ -145,8 +148,8 @@ export class CaptureUseCases {
     if (result.kind === "not_found") {
       throw new CaptureDomainError("capture_not_found", "Capture session not found");
     }
-    if (result.kind === "already_submitted") {
-      throw new CaptureDomainError("capture_locked", "Capture has already been submitted");
+    if (result.kind === "locked") {
+      throw new CaptureDomainError("capture_locked", "Archived capture cannot be submitted");
     }
     if (result.kind === "incomplete") {
       throw new CaptureDomainError(
@@ -155,7 +158,34 @@ export class CaptureUseCases {
         result.validation,
       );
     }
+
+    if (result.outboxEvent && this.outboxDispatcher) {
+      try {
+        await this.outboxDispatcher.dispatchPendingEvent(result.outboxEvent);
+      } catch (error) {
+        // Outbox row remains pending in PostgreSQL for the worker relay to recover safely.
+        console.warn(
+          JSON.stringify({
+            event: "capture.outbox_dispatch_deferred",
+            restaurantId,
+            dishId,
+            captureId,
+            jobId: result.capture.processingJob?.id ?? null,
+            errorType: error instanceof Error ? error.name : "UnknownError",
+          }),
+        );
+      }
+    }
+
     return result.capture;
+  }
+
+  async getProcessingJob(
+    restaurantId: string,
+    dishId: string,
+    captureId: string,
+  ): Promise<CaptureProcessingJob | null> {
+    return this.repository.findProcessingJob(restaurantId, dishId, captureId);
   }
 
   async readPhotoContent(

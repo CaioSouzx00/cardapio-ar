@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { CAPTURE_REQUIRED_SLOTS, evaluateCaptureProtocol } from "@cardapio/contracts";
-import type { AdminUser, AuthRepository, AuthenticatedSession } from "../../domain/auth.js";
 import type {
+  CaptureOutboxDispatcher,
+  CaptureOutboxEvent,
+  CaptureProcessingJob,
   CaptureRepository,
   DeletePhotoResult,
   DishCapture,
@@ -10,6 +11,14 @@ import type {
   UpsertCapturePhotoRecord,
   UpsertPhotoResult,
 } from "../../domain/capture.js";
+import {
+  CAPTURE_JOB_DEFAULT_MAX_ATTEMPTS,
+  CAPTURE_OUTBOX_DEFAULT_MAX_ATTEMPTS,
+  CAPTURE_OUTBOX_EVENT_TYPE,
+  CAPTURE_REQUIRED_SLOTS,
+  evaluateCaptureProtocol,
+} from "@cardapio/contracts";
+import type { AdminUser, AuthRepository, AuthenticatedSession } from "../../domain/auth.js";
 import { createApp } from "../../app.js";
 import { encryptTotpSecret, totpCodeAtStep } from "../../application/totp.js";
 
@@ -196,28 +205,38 @@ export class InMemoryCaptureRepo implements CaptureRepository {
     [DISH_B, RESTAURANT_B],
   ]);
   captures = new Map<string, DishCapture>();
+  jobs = new Map<string, CaptureProcessingJob>();
+  outbox = new Map<string, CaptureOutboxEvent & { status: "pending" | "published" }>();
   seq = 1;
 
   async dishExists(restaurantId: string, dishId: string) {
     return this.dishes.get(dishId) === restaurantId;
   }
   async listByDish(restaurantId: string, dishId: string) {
-    return [...this.captures.values()].filter(
-      (c) => c.restaurantId === restaurantId && c.dishId === dishId,
-    );
+    return [...this.captures.values()]
+      .filter((c) => c.restaurantId === restaurantId && c.dishId === dishId)
+      .map((c) => ({
+        ...c,
+        photos: [...c.photos],
+        processingJob: this.jobs.get(c.id) ?? null,
+      }));
   }
   async findById(restaurantId: string, dishId: string, captureId: string) {
     const found = this.captures.get(captureId);
     return found && found.restaurantId === restaurantId && found.dishId === dishId
-      ? { ...found, photos: [...found.photos] }
+      ? { ...found, photos: [...found.photos], processingJob: this.jobs.get(found.id) ?? null }
       : null;
+  }
+  async findProcessingJob(restaurantId: string, dishId: string, captureId: string) {
+    const job = this.jobs.get(captureId);
+    return job && job.restaurantId === restaurantId && job.dishId === dishId ? { ...job } : null;
   }
   async createOrResumeDraft(restaurantId: string, dishId: string, userId: string) {
     if (this.dishes.get(dishId) !== restaurantId) return null;
     const existing = [...this.captures.values()].find(
       (c) => c.restaurantId === restaurantId && c.dishId === dishId && c.status === "draft",
     );
-    if (existing) return { ...existing, photos: [...existing.photos] };
+    if (existing) return { ...existing, photos: [...existing.photos], processingJob: null };
     const now = new Date();
     const created: DishCapture = {
       id: `55555555-5555-4555-8555-${String(this.seq++).padStart(12, "0")}`,
@@ -230,6 +249,7 @@ export class InMemoryCaptureRepo implements CaptureRepository {
       createdAt: now,
       updatedAt: now,
       photos: [],
+      processingJob: null,
     };
     this.captures.set(created.id, created);
     return { ...created, photos: [] };
@@ -288,7 +308,34 @@ export class InMemoryCaptureRepo implements CaptureRepository {
     const capture = this.captures.get(captureId);
     if (!capture || capture.restaurantId !== restaurantId || capture.dishId !== dishId)
       return { kind: "not_found" };
-    if (capture.status !== "draft") return { kind: "already_submitted" };
+    if (capture.status === "archived") return { kind: "locked" };
+
+    if (capture.status === "submitted") {
+      const existingJob = this.jobs.get(capture.id) ?? null;
+      const existingOutbox = existingJob ? (this.outbox.get(existingJob.id) ?? null) : null;
+      return {
+        kind: "submitted",
+        capture: {
+          ...capture,
+          photos: [...capture.photos],
+          processingJob: existingJob ? { ...existingJob } : null,
+        },
+        outboxEvent:
+          existingOutbox && existingOutbox.status === "pending"
+            ? {
+                id: existingOutbox.id,
+                restaurantId: existingOutbox.restaurantId,
+                aggregateId: existingOutbox.aggregateId,
+                eventType: existingOutbox.eventType,
+                payload: existingOutbox.payload,
+                attempts: existingOutbox.attempts,
+                maxAttempts: existingOutbox.maxAttempts,
+              }
+            : null,
+        created: false,
+      };
+    }
+
     const validation = evaluateCaptureProtocol(
       capture.photos.map((p) => ({
         slotKey: p.slotKey,
@@ -298,15 +345,79 @@ export class InMemoryCaptureRepo implements CaptureRepository {
       })),
     );
     if (!validation.complete) return { kind: "incomplete", validation };
+
+    const now = new Date();
     capture.status = "submitted";
-    capture.submittedAt = new Date();
-    return { kind: "submitted", capture: { ...capture, photos: [...capture.photos] } };
+    capture.submittedAt = now;
+    capture.updatedAt = now;
+
+    const job: CaptureProcessingJob = {
+      id: `77777777-7777-4777-8777-${String(this.seq++).padStart(12, "0")}`,
+      restaurantId,
+      dishId,
+      captureId: capture.id,
+      status: "queued",
+      attemptCount: 0,
+      maxAttempts: CAPTURE_JOB_DEFAULT_MAX_ATTEMPTS,
+      workerId: null,
+      queuedAt: now,
+      startedAt: null,
+      lastHeartbeatAt: null,
+      finishedAt: null,
+      durationMs: null,
+      failureCode: null,
+      failureReason: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.jobs.set(capture.id, job);
+
+    const outboxEvent: CaptureOutboxEvent & { status: "pending" | "published" } = {
+      id: `88888888-8888-4888-8888-${String(this.seq++).padStart(12, "0")}`,
+      restaurantId,
+      aggregateId: job.id,
+      eventType: CAPTURE_OUTBOX_EVENT_TYPE,
+      payload: {
+        jobId: job.id,
+        captureId: capture.id,
+        dishId,
+        restaurantId,
+        protocolVersion: capture.protocolVersion,
+      },
+      attempts: 0,
+      maxAttempts: CAPTURE_OUTBOX_DEFAULT_MAX_ATTEMPTS,
+      status: "pending",
+    };
+    this.outbox.set(job.id, outboxEvent);
+
+    return {
+      kind: "submitted",
+      capture: { ...capture, photos: [...capture.photos], processingJob: { ...job } },
+      outboxEvent,
+      created: true,
+    };
   }
   async findPhoto(restaurantId: string, dishId: string, captureId: string, photoId: string) {
     const capture = this.captures.get(captureId);
     return capture && capture.restaurantId === restaurantId && capture.dishId === dishId
       ? (capture.photos.find((p) => p.id === photoId) ?? null)
       : null;
+  }
+}
+
+export class FakeOutboxDispatcher implements CaptureOutboxDispatcher {
+  dispatched: CaptureOutboxEvent[] = [];
+  shouldFail = false;
+
+  constructor(private readonly repo: InMemoryCaptureRepo) {}
+
+  async dispatchPendingEvent(event: CaptureOutboxEvent): Promise<void> {
+    if (this.shouldFail) {
+      throw new Error("Redis unavailable");
+    }
+    this.dispatched.push(event);
+    const stored = this.repo.outbox.get(event.aggregateId);
+    if (stored) stored.status = "published";
   }
 }
 

@@ -4,12 +4,13 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { Pool } from "pg";
 import { createApp } from "./app.js";
+import { encryptionKeyFromEnv } from "./application/totp.js";
+import { BullmqOutboxDispatcher } from "./infrastructure/bullmq-outbox-dispatcher.js";
 import { LocalPhotoStorage } from "./infrastructure/local-photo-storage.js";
 import { PostgresAuthRepository } from "./infrastructure/postgres-auth-repository.js";
 import { PostgresCaptureRepository } from "./infrastructure/postgres-capture-repository.js";
 import { PostgresDishRepository } from "./infrastructure/postgres-dish-repository.js";
 import { PostgresTableRepository } from "./infrastructure/postgres-table-repository.js";
-import { encryptionKeyFromEnv } from "./application/totp.js";
 
 dotenv.config({ path: fileURLToPath(new URL("../../../.env", import.meta.url)) });
 
@@ -27,6 +28,8 @@ const captureStorageDir = process.env.CAPTURE_STORAGE_DIR?.trim()
   ? path.resolve(repoRootDir, process.env.CAPTURE_STORAGE_DIR.trim())
   : fileURLToPath(new URL("../storage/captures", import.meta.url));
 const photoStorage = new LocalPhotoStorage(captureStorageDir);
+const redisUrl = process.env.REDIS_URL?.trim();
+const outboxDispatcher = redisUrl ? new BullmqOutboxDispatcher(pool, redisUrl) : undefined;
 const publicRestaurantId = process.env.PILOT_RESTAURANT_ID;
 if (!publicRestaurantId) throw new Error("PILOT_RESTAURANT_ID is required");
 const app = createApp(
@@ -40,17 +43,55 @@ const app = createApp(
   },
   dishRepository,
   tableRepository,
-  { captureRepository, photoStorage },
+  {
+    captureRepository,
+    photoStorage,
+    ...(outboxDispatcher ? { outboxDispatcher } : {}),
+  },
 );
 
 app.get("/health/ready", async (c) => {
+  let databaseOk = false;
   try {
     await pool.query("SELECT 1");
-    return c.json({ status: "ok", checks: { database: "ok" } });
+    databaseOk = true;
   } catch {
-    return c.json({ status: "unavailable", checks: { database: "error" } }, 503);
+    databaseOk = false;
   }
+
+  const redisStatus = outboxDispatcher
+    ? (await outboxDispatcher.ping())
+      ? "ok"
+      : "error"
+    : "not_configured";
+
+  const ready = databaseOk && redisStatus !== "error";
+  return c.json(
+    {
+      status: ready ? "ok" : "unavailable",
+      checks: {
+        database: databaseOk ? "ok" : "error",
+        redis: redisStatus,
+      },
+    },
+    ready ? 200 : 503,
+  );
 });
 
 const port = Number(process.env.API_PORT ?? 3000);
-serve({ fetch: app.fetch, port }, (info) => console.log(`API listening on port ${info.port}`));
+const server = serve({ fetch: app.fetch, port }, (info) =>
+  console.log(`API listening on port ${info.port}`),
+);
+
+async function shutdown() {
+  server.close();
+  await outboxDispatcher?.close().catch(() => undefined);
+  await pool.end().catch(() => undefined);
+}
+
+process.once("SIGINT", () => {
+  void shutdown().finally(() => process.exit(0));
+});
+process.once("SIGTERM", () => {
+  void shutdown().finally(() => process.exit(0));
+});

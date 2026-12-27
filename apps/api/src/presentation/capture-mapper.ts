@@ -1,5 +1,28 @@
-import { evaluateCaptureProtocol, type CaptureSessionDto } from "@cardapio/contracts";
-import type { DishCapture } from "../domain/capture.js";
+import {
+  evaluateCaptureProtocol,
+  type CaptureProcessingJobDto,
+  type CaptureSessionDto,
+} from "@cardapio/contracts";
+import type { CaptureProcessingJob, DishCapture } from "../domain/capture.js";
+
+export function toCaptureProcessingJobDto(job: CaptureProcessingJob): CaptureProcessingJobDto {
+  return {
+    id: job.id,
+    captureId: job.captureId,
+    dishId: job.dishId,
+    status: job.status,
+    attemptCount: job.attemptCount,
+    maxAttempts: job.maxAttempts,
+    queuedAt: job.queuedAt.toISOString(),
+    startedAt: job.startedAt ? job.startedAt.toISOString() : null,
+    lastHeartbeatAt: job.lastHeartbeatAt ? job.lastHeartbeatAt.toISOString() : null,
+    finishedAt: job.finishedAt ? job.finishedAt.toISOString() : null,
+    durationMs: job.durationMs,
+    failureCode: job.failureCode,
+    failureReason: job.failureReason,
+    updatedAt: job.updatedAt.toISOString(),
+  };
+}
 
 export function toCaptureSessionDto(capture: DishCapture): CaptureSessionDto {
   const photos = capture.photos.map((photo) => ({
@@ -36,5 +59,6 @@ export function toCaptureSessionDto(capture: DishCapture): CaptureSessionDto {
         height: photo.height,
       })),
     ),
+    processingJob: capture.processingJob ? toCaptureProcessingJobDto(capture.processingJob) : null,
   };
 }

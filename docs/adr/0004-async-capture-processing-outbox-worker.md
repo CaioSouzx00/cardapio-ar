@@ -1,0 +1,11 @@
+# ADR 0004: Processamento assíncrono de capturas com Transactional Outbox, Redis/BullMQ e worker separado
+
+- Status: aceito para o processamento assíncrono de capturas 3D
+- Contexto: A reconstrução 3D / fotogrametria de um conjunto de 20–36 fotos pode levar minutos e consumir muita CPU/RAM. Executar esse trabalho dentro de `POST /admin/dishes/:id/captures/:captureId/submit` bloquearia a API Node.js, aumentaria a latência do cardápio público e causaria timeouts HTTP.
+- Decisões:
+  - Registro durável de job e Transactional Outbox no PostgreSQL (`006_capture_processing_jobs.sql`): na mesma transação que muda `dish_captures` para `submitted`, gravamos o job em `capture_processing_jobs` (estado inicial `queued`, com `UNIQUE (capture_id)`) e um evento pendente em `capture_outbox_events` (`UNIQUE (aggregate_id, event_type)`).
+  - Idempotência na borda e no consumidor: repetir `POST .../submit` em uma captura já enviada retorna `200 OK` com a sessão e o job existentes sem criar novo registro; o worker também valida e assume o job atomicamente no PostgreSQL, ignorando mensagens duplicadas quando já `succeeded` ou `failed`.
+  - Fila Redis/BullMQ e relay de outbox: a API dispara uma tentativa imediata e não bloqueante de publicação após o `COMMIT`, mas o worker executa um loop contínuo de outbox (`FOR UPDATE SKIP LOCKED`) com backoff exponencial e jitter. Se o Redis estiver indisponível ou a API cair entre `COMMIT` e `enqueue`, nenhum trabalho é perdido.
+  - Worker separado (`@cardapio/worker` em `apps/worker`): consome a fila BullMQ com `jobId = job.id`, atualiza `last_heartbeat_at` periodicamente no PostgreSQL, impõe timeout por tentativa, diferencia falhas permanentes (`UnrecoverableError` → `failed` imediato) de transitórias (retry limitado com backoff exponencial + jitter) e registra `attempt_count`, `duration_ms` e `failure_reason` sanitizado.
+  - Consulta no painel sem requisição aberta: o status do job é exposto em `CaptureSessionDto` e em `GET /admin/dishes/:id/captures/:captureId/job`, com polling curto no cliente apenas enquanto houver job em `queued` ou `processing`.
+- Consequências: introduz Redis (`redis:7-alpine`) e `bullmq` como componentes operacionais para fila e worker; a porta `CaptureProcessor` no worker isola o pipeline real de fotogrametria para evolução incremental sem alterar contratos HTTP ou outbox.
