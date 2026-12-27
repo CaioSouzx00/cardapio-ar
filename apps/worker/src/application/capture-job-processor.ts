@@ -139,14 +139,19 @@ export class CaptureJobRunner {
     heartbeatTimer.unref();
 
     try {
-      await this.processor.process({
+      const artifact = await this.processor.process({
         job,
         photos,
         signal: attemptAbortController.signal,
       });
 
       const durationMs = Math.max(0, this.now() - job.startedAt.getTime());
-      await this.jobRepository.markSucceeded(job.id, this.options.workerId, durationMs);
+      await this.jobRepository.markSucceeded(
+        job.id,
+        this.options.workerId,
+        durationMs,
+        artifact ?? undefined,
+      );
       console.info(
         JSON.stringify({
           event: "job.succeeded",
@@ -154,6 +159,14 @@ export class CaptureJobRunner {
           captureId: job.captureId,
           attemptCount: job.attemptCount,
           durationMs,
+          ...(artifact
+            ? {
+                artifactVersion: artifact.artifactVersion,
+                byteSize: artifact.byteSize,
+                triangleCount: artifact.triangleCount,
+                eligibleForPublish: artifact.eligibleForPublish,
+              }
+            : {}),
         }),
       );
       return { kind: "succeeded", jobId: job.id, durationMs };

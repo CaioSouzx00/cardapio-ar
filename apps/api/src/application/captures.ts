@@ -8,11 +8,13 @@ import {
 } from "@cardapio/contracts";
 import {
   CaptureDomainError,
+  type CaptureModelArtifact,
   type CaptureOutboxDispatcher,
   type CaptureProcessingJob,
   type CaptureRepository,
   type DishCapture,
   type DishCapturePhoto,
+  type ModelArtifactStorage,
   type PhotoStorage,
 } from "../domain/capture.js";
 import { sanitizeAndInspectCaptureImage } from "./image-sanitizer.js";
@@ -22,6 +24,7 @@ export class CaptureUseCases {
     private readonly repository: CaptureRepository,
     private readonly storage: PhotoStorage,
     private readonly outboxDispatcher?: CaptureOutboxDispatcher,
+    private readonly modelStorage?: ModelArtifactStorage,
   ) {}
 
   async listByDish(restaurantId: string, dishId: string): Promise<DishCapture[] | null> {
@@ -186,6 +189,61 @@ export class CaptureUseCases {
     captureId: string,
   ): Promise<CaptureProcessingJob | null> {
     return this.repository.findProcessingJob(restaurantId, dishId, captureId);
+  }
+
+  async reprocessCapture(
+    restaurantId: string,
+    dishId: string,
+    captureId: string,
+  ): Promise<DishCapture> {
+    const result = await this.repository.reprocessCapture(restaurantId, dishId, captureId);
+    if (result.kind === "not_found") {
+      throw new CaptureDomainError("capture_not_found", "Capture session not found");
+    }
+    if (result.kind === "not_submitted") {
+      throw new CaptureDomainError(
+        "capture_not_submitted",
+        "Capture must be submitted before reprocessing",
+      );
+    }
+    if (result.kind === "in_progress") {
+      throw new CaptureDomainError(
+        "processing_in_progress",
+        "Capture processing is already queued or running",
+      );
+    }
+
+    if (this.outboxDispatcher) {
+      try {
+        await this.outboxDispatcher.dispatchPendingEvent(result.outboxEvent);
+      } catch (error) {
+        console.warn(
+          JSON.stringify({
+            event: "capture.reprocess_dispatch_deferred",
+            restaurantId,
+            dishId,
+            captureId,
+            jobId: result.capture.processingJob?.id ?? null,
+            errorType: error instanceof Error ? error.name : "UnknownError",
+          }),
+        );
+      }
+    }
+
+    return result.capture;
+  }
+
+  async readModelArtifactContent(
+    restaurantId: string,
+    dishId: string,
+    captureId: string,
+  ): Promise<{ artifact: CaptureModelArtifact; content: Buffer } | null> {
+    if (!this.modelStorage) return null;
+    const artifact = await this.repository.findModelArtifact(restaurantId, dishId, captureId);
+    if (!artifact || artifact.validationStatus !== "passed") return null;
+    const content = await this.modelStorage.read(artifact.storageKey);
+    if (!content) return null;
+    return { artifact, content };
   }
 
   async readPhotoContent(

@@ -248,6 +248,26 @@ export function useCaptureSession(
     }
   }, [validation.complete, submitting, dishId, draft, captureApi, draftStore]);
 
+  const reprocessCapture = React.useCallback(
+    async (captureId: string) => {
+      setCaptureError("");
+      try {
+        const updated = await captureApi.reprocessCapture(dishId, captureId);
+        draft.setSubmittedHistory((prev) =>
+          prev.map((item) => (item.id === updated.id ? updated : item)),
+        );
+        setLastSubmitted((prev) => (prev && prev.id === updated.id ? updated : prev));
+      } catch (error) {
+        setCaptureError(
+          error instanceof CaptureApiError
+            ? error.message
+            : "Não foi possível solicitar o reprocessamento.",
+        );
+      }
+    },
+    [captureApi, dishId, draft],
+  );
+
   return {
     step,
     setStep,
@@ -277,5 +297,6 @@ export function useCaptureSession(
     discardDraft,
     submitCapture,
     refreshActiveJobs,
+    reprocessCapture,
   };
 }

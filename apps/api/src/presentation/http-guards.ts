@@ -17,6 +17,8 @@ const CAPTURE_ERROR_STATUS = {
   dish_not_found: 404,
   capture_not_found: 404,
   capture_locked: 409,
+  capture_not_submitted: 409,
+  processing_in_progress: 409,
   slot_limit_exceeded: 409,
   capture_incomplete: 422,
   insufficient_resolution: 422,

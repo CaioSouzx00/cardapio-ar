@@ -6,6 +6,7 @@ import { Pool } from "pg";
 import { createApp } from "./app.js";
 import { encryptionKeyFromEnv } from "./application/totp.js";
 import { BullmqOutboxDispatcher } from "./infrastructure/bullmq-outbox-dispatcher.js";
+import { LocalModelStorage } from "./infrastructure/local-model-storage.js";
 import { LocalPhotoStorage } from "./infrastructure/local-photo-storage.js";
 import { PostgresAuthRepository } from "./infrastructure/postgres-auth-repository.js";
 import { PostgresCaptureRepository } from "./infrastructure/postgres-capture-repository.js";
@@ -34,7 +35,11 @@ const repoRootDir = fileURLToPath(new URL("../../..", import.meta.url));
 const captureStorageDir = process.env.CAPTURE_STORAGE_DIR?.trim()
   ? path.resolve(repoRootDir, process.env.CAPTURE_STORAGE_DIR.trim())
   : fileURLToPath(new URL("../storage/captures", import.meta.url));
+const modelStorageDir = process.env.MODEL_STORAGE_DIR?.trim()
+  ? path.resolve(repoRootDir, process.env.MODEL_STORAGE_DIR.trim())
+  : fileURLToPath(new URL("../storage/models", import.meta.url));
 const photoStorage = new LocalPhotoStorage(captureStorageDir);
+const modelStorage = new LocalModelStorage(modelStorageDir);
 const redisUrl = process.env.REDIS_URL?.trim();
 const outboxDispatcher = redisUrl ? new BullmqOutboxDispatcher(pool, redisUrl) : undefined;
 const publicRestaurantId = process.env.PILOT_RESTAURANT_ID;
@@ -53,6 +58,7 @@ const app = createApp(
   {
     captureRepository,
     photoStorage,
+    modelStorage,
     ...(outboxDispatcher ? { outboxDispatcher } : {}),
   },
 );

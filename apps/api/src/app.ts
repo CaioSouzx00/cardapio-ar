@@ -4,7 +4,12 @@ import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
 import { dishListQuerySchema } from "@cardapio/contracts";
 import type { AuthRepository } from "./domain/auth.js";
-import type { CaptureOutboxDispatcher, CaptureRepository, PhotoStorage } from "./domain/capture.js";
+import type {
+  CaptureOutboxDispatcher,
+  CaptureRepository,
+  ModelArtifactStorage,
+  PhotoStorage,
+} from "./domain/capture.js";
 import type { DishRepository } from "./domain/dish.js";
 import type { TableRepository } from "./domain/table.js";
 import { CaptureUseCases } from "./application/captures.js";
@@ -33,6 +38,7 @@ type CaptureDependencies = {
   captureRepository: CaptureRepository;
   photoStorage: PhotoStorage;
   outboxDispatcher?: CaptureOutboxDispatcher;
+  modelStorage?: ModelArtifactStorage;
 };
 
 export function createApp(
@@ -81,6 +87,7 @@ export function createApp(
         captureDependencies.captureRepository,
         captureDependencies.photoStorage,
         captureDependencies.outboxDispatcher,
+        captureDependencies.modelStorage,
       )
     : null;
 

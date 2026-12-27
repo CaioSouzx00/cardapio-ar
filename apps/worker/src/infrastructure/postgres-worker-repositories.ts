@@ -9,6 +9,7 @@ import type {
   CaptureJobRepository,
   CapturePhotoInput,
   ClaimJobResult,
+  CompletedModelArtifact,
   OutboxRepository,
   PendingOutboxEvent,
 } from "../domain/capture-job.js";
@@ -222,6 +223,12 @@ export class PostgresCaptureJobRepository implements CaptureJobRepository {
          ORDER BY angle_group, slot_index, created_at`,
         [claimed.restaurant_id, claimed.capture_id],
       );
+      const versionResult = await client.query<{ next_version: number }>(
+        `SELECT COALESCE(MAX(artifact_version), 0) + 1 AS next_version
+         FROM capture_model_artifacts
+         WHERE restaurant_id = $1 AND dish_id = $2`,
+        [claimed.restaurant_id, claimed.dish_id],
+      );
       await client.query("COMMIT");
 
       const photos: CapturePhotoInput[] = photosResult.rows.map((row) => ({
@@ -247,6 +254,7 @@ export class PostgresCaptureJobRepository implements CaptureJobRepository {
           maxAttempts: claimed.max_attempts,
           workerId: input.workerId,
           startedAt: claimed.started_at!,
+          nextArtifactVersion: Number(versionResult.rows[0]?.next_version ?? 1),
         },
         photos,
       };
@@ -269,21 +277,103 @@ export class PostgresCaptureJobRepository implements CaptureJobRepository {
     return result.rowCount === 1;
   }
 
-  async markSucceeded(jobId: string, workerId: string, durationMs: number): Promise<boolean> {
-    const result = await this.pool.query({
-      name: "worker_job_mark_succeeded",
-      text: `UPDATE capture_processing_jobs
-             SET status = 'succeeded',
-                 finished_at = now(),
-                 duration_ms = $3,
-                 last_heartbeat_at = now(),
-                 failure_code = NULL,
-                 failure_reason = NULL,
-                 updated_at = now()
-             WHERE id = $1 AND status = 'processing' AND worker_id = $2`,
-      values: [jobId, workerId, durationMs],
-    });
-    return result.rowCount === 1;
+  async markSucceeded(
+    jobId: string,
+    workerId: string,
+    durationMs: number,
+    artifact?: CompletedModelArtifact,
+  ): Promise<boolean> {
+    if (!artifact) {
+      const result = await this.pool.query({
+        name: "worker_job_mark_succeeded",
+        text: `UPDATE capture_processing_jobs
+               SET status = 'succeeded',
+                   finished_at = now(),
+                   duration_ms = $3,
+                   last_heartbeat_at = now(),
+                   failure_code = NULL,
+                   failure_reason = NULL,
+                   updated_at = now()
+               WHERE id = $1 AND status = 'processing' AND worker_id = $2`,
+        values: [jobId, workerId, durationMs],
+      });
+      return result.rowCount === 1;
+    }
+
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const jobUpdate = await client.query<{
+        restaurant_id: string;
+        dish_id: string;
+        capture_id: string;
+      }>(
+        `UPDATE capture_processing_jobs
+         SET status = 'succeeded',
+             finished_at = now(),
+             duration_ms = $3,
+             last_heartbeat_at = now(),
+             failure_code = NULL,
+             failure_reason = NULL,
+             updated_at = now()
+         WHERE id = $1 AND status = 'processing' AND worker_id = $2
+         RETURNING restaurant_id, dish_id, capture_id`,
+        [jobId, workerId, durationMs],
+      );
+      if (jobUpdate.rowCount !== 1) {
+        await client.query("ROLLBACK");
+        return false;
+      }
+
+      const row = jobUpdate.rows[0]!;
+      await client.query(
+        `INSERT INTO capture_model_artifacts (
+           restaurant_id, dish_id, capture_id, job_id, artifact_version, format,
+           storage_key, sha256_hex, byte_size, triangle_count, vertex_count, texture_count,
+           pipeline_version, engine, engine_version, tool_versions, pipeline_config,
+           dimensions, compression, quality_metrics, validation_status, validation_report,
+           eligible_for_publish
+         ) VALUES (
+           $1, $2, $3, $4, $5, 'glb',
+           $6, $7, $8, $9, $10, $11,
+           $12, $13, $14, $15::jsonb, $16::jsonb,
+           $17::jsonb, $18::jsonb, $19::jsonb, $20, $21::jsonb,
+           $22
+         )`,
+        [
+          row.restaurant_id,
+          row.dish_id,
+          row.capture_id,
+          jobId,
+          artifact.artifactVersion,
+          artifact.storageKey,
+          artifact.sha256Hex,
+          artifact.byteSize,
+          artifact.triangleCount,
+          artifact.vertexCount,
+          artifact.textureCount,
+          artifact.pipelineVersion,
+          artifact.engine,
+          artifact.engineVersion,
+          JSON.stringify(artifact.toolVersions),
+          JSON.stringify(artifact.pipelineConfig),
+          JSON.stringify(artifact.dimensions),
+          JSON.stringify(artifact.compression),
+          JSON.stringify(artifact.qualityMetrics),
+          artifact.validationReport.valid ? "passed" : "failed",
+          JSON.stringify(artifact.validationReport),
+          artifact.eligibleForPublish && artifact.validationReport.valid,
+        ],
+      );
+
+      await client.query("COMMIT");
+      return true;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async markRetryPending(

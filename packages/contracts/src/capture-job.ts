@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CAPTURE_PROTOCOL_VERSION } from "./capture-protocol.js";
+import { captureModelArtifactDtoSchema } from "./model-artifact.js";
 
 export const CAPTURE_PROCESSING_QUEUE_NAME = "capture-processing" as const;
 export const CAPTURE_OUTBOX_EVENT_TYPE = "capture.processing.requested" as const;
@@ -38,6 +39,7 @@ export const captureProcessingJobDtoSchema = z
     failureCode: z.string().nullable(),
     failureReason: z.string().nullable(),
     updatedAt: z.string().datetime(),
+    modelArtifact: captureModelArtifactDtoSchema.nullable().default(null),
   })
   .strict();
 

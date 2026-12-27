@@ -1,12 +1,21 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { deflateSync } from "node:zlib";
+import { NodeIO } from "@gltf-transform/core";
+import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
+import { MeshoptDecoder } from "meshoptimizer";
 import {
   CAPTURE_OUTBOX_EVENT_TYPE,
   CAPTURE_REQUIRED_SLOTS,
+  MODEL_HARD_MAX_BYTE_SIZE,
+  MODEL_TARGET_MAX_BYTE_SIZE,
   type CaptureProcessingJobPayload,
 } from "@cardapio/contracts";
 import { computeBackoffDelayMs, sanitizeFailureReason } from "../application/backoff.js";
@@ -21,10 +30,18 @@ import {
   type CaptureProcessor,
   type CaptureQueuePublisher,
   type ClaimJobResult,
+  type CompletedModelArtifact,
   type OutboxRepository,
   type PendingOutboxEvent,
 } from "../domain/capture-job.js";
 import { LocalPhotoReader } from "../infrastructure/local-photo-reader.js";
+import {
+  PythonPhotogrammetryProcessor,
+  resolveDefaultGlbToolsCommand,
+  resolveDefaultPythonExecutable,
+} from "../infrastructure/python-photogrammetry-processor.js";
+
+const execFileAsync = promisify(execFile);
 
 const RESTAURANT_ID = "11111111-1111-4111-8111-111111111111";
 const DISH_ID = "33333333-3333-4333-8333-333333333333";
@@ -132,6 +149,7 @@ class InMemoryOutboxRepo implements OutboxRepository {
 class InMemoryJobRepo implements CaptureJobRepository {
   jobs = new Map<string, StoredJob>();
   photos = new Map<string, CapturePhotoInput[]>();
+  artifacts: CompletedModelArtifact[] = [];
   heartbeatCalls = 0;
   nowMs = () => Date.now();
 
@@ -178,6 +196,7 @@ class InMemoryJobRepo implements CaptureJobRepository {
         maxAttempts: job.maxAttempts,
         workerId: input.workerId,
         startedAt: job.startedAt,
+        nextArtifactVersion: this.artifacts.length + 1,
       },
       photos: this.photos.get(job.captureId) ?? [],
     };
@@ -191,7 +210,12 @@ class InMemoryJobRepo implements CaptureJobRepository {
     return true;
   }
 
-  async markSucceeded(jobId: string, workerId: string, durationMs: number): Promise<boolean> {
+  async markSucceeded(
+    jobId: string,
+    workerId: string,
+    durationMs: number,
+    artifact?: CompletedModelArtifact,
+  ): Promise<boolean> {
     const job = this.jobs.get(jobId);
     if (!job || job.status !== "processing" || job.workerId !== workerId) return false;
     job.status = "succeeded";
@@ -199,6 +223,9 @@ class InMemoryJobRepo implements CaptureJobRepository {
     job.durationMs = durationMs;
     job.failureCode = null;
     job.failureReason = null;
+    if (artifact) {
+      this.artifacts.push(artifact);
+    }
     return true;
   }
 
@@ -542,5 +569,328 @@ describe("worker outbox relay, idempotency, heartbeat, retries, and failure hand
     assert.equal(cleaned.includes("/var/lib"), false);
     assert.equal(cleaned.includes("C:\\Users"), false);
     assert.equal(cleaned.includes("\n"), false);
+  });
+});
+
+function crc32(bytes: Buffer): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i += 1) {
+    crc ^= bytes[i]!;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc & 1) !== 0 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const out = Buffer.alloc(12 + data.length);
+  out.writeUInt32BE(data.length, 0);
+  out.write(type, 4, "ascii");
+  data.copy(out, 8);
+  const crc = crc32(out.subarray(4, 8 + data.length));
+  out.writeUInt32BE(crc, 8 + data.length);
+  return out;
+}
+
+function makeValidRgbPng(width: number, height: number, rgb: [number, number, number]): Buffer {
+  const rowBytes = 1 + width * 3;
+  const raw = Buffer.alloc(rowBytes * height);
+  for (let y = 0; y < height; y += 1) {
+    const rowStart = y * rowBytes;
+    raw[rowStart] = 0;
+    for (let x = 0; x < width; x += 1) {
+      const px = rowStart + 1 + x * 3;
+      raw[px] = rgb[0];
+      raw[px + 1] = rgb[1];
+      raw[px + 2] = rgb[2];
+    }
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk("IHDR", ihdr),
+    pngChunk("IDAT", deflateSync(raw)),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+describe("Python photogrammetry pipeline, Meshopt/glTF validation, isolation, and reprocessing", () => {
+  const workerPackageRoot = fileURLToPath(new URL("../..", import.meta.url));
+  const repoRootDir = path.resolve(workerPackageRoot, "../..");
+  const pythonModuleRoot = path.join(repoRootDir, "apps", "photogrammetry-worker", "src");
+
+  it("isolates child env from DB/Redis secrets and cleans up temp workspace on failure, OOM, and timeout", async () => {
+    const caseDir = await mkdtemp(path.join(tempDir, "isolation-"));
+    const photoDir = path.join(caseDir, "photos");
+    const modelDir = path.join(caseDir, "models");
+    const workRoot = path.join(caseDir, "work");
+    const harnessRoot = path.join(caseDir, "fake_py");
+    const pkgDir = path.join(harnessRoot, "photogrammetry_worker");
+    await mkdir(photoDir, { recursive: true });
+    await mkdir(modelDir, { recursive: true });
+    await mkdir(workRoot, { recursive: true });
+    await mkdir(pkgDir, { recursive: true });
+
+    const pngBytes = makeValidRgbPng(1280, 720, [195, 120, 72]);
+    const photos: CapturePhotoInput[] = [];
+    for (const [idx, slot] of CAPTURE_REQUIRED_SLOTS.entries()) {
+      const storageKey = `10000000-0000-4000-8000-${String(idx + 1).padStart(12, "0")}.png`;
+      await writeFile(path.join(photoDir, storageKey), pngBytes);
+      photos.push({
+        id: `20000000-0000-4000-8000-${String(idx + 1).padStart(12, "0")}`,
+        slotKey: slot.slotKey,
+        angleGroup: slot.angleGroup,
+        storageKey,
+        sha256Hex: createHash("sha256").update(pngBytes).digest("hex"),
+        byteSize: pngBytes.byteLength,
+        width: 1280,
+        height: 720,
+      });
+    }
+
+    // Write a tiny standalone harness module mimicking photogrammetry_worker CLI to test env isolation, OOM, and timeout
+    const modeFile = path.join(harnessRoot, "mode.txt");
+    await writeFile(modeFile, "env_check");
+    await writeFile(path.join(pkgDir, "__init__.py"), "");
+    await writeFile(
+      path.join(pkgDir, "__main__.py"),
+      `import json, os, pathlib, sys, time
+mode = pathlib.Path(${JSON.stringify(modeFile)}).read_text(encoding="utf-8").strip()
+assert "DATABASE_URL" not in os.environ, "DATABASE_URL leaked"
+assert "REDIS_URL" not in os.environ, "REDIS_URL leaked"
+assert "AUTH_ENCRYPTION_KEY" not in os.environ, "AUTH_ENCRYPTION_KEY leaked"
+if mode == "oom":
+    sys.exit(137)
+if mode == "timeout":
+    time.sleep(5)
+print(json.dumps({
+    "status": "failed",
+    "pipelineVersion": "1.0.0",
+    "engine": "colmap_openmvs",
+    "engineVersion": "test",
+    "toolVersions": {},
+    "pipelineConfig": {
+        "engine": "colmap_openmvs",
+        "targetMaxBytes": 10485760,
+        "hardMaxBytes": 12582912,
+        "targetTriangles": 35000,
+        "maxTextureSizePx": 1024,
+        "enableKtx2": True,
+        "enableMeshopt": True,
+        "timeoutSeconds": 60,
+        "maxMemoryMb": 2048,
+        "maxCpuThreads": 2
+    },
+    "durationMs": 1,
+    "stageDurationsMs": {},
+    "stage": "photogrammetry",
+    "failureCode": "photogrammetry_engine_unavailable",
+    "failureReason": "Motor ausente para teste.",
+    "retryable": False,
+    "validationReport": None
+}))
+sys.exit(2)
+`,
+    );
+
+    const prevDb = process.env.DATABASE_URL;
+    const prevRedis = process.env.REDIS_URL;
+    const prevKey = process.env.AUTH_ENCRYPTION_KEY;
+    process.env.DATABASE_URL = "postgresql://secret:secret@localhost/db";
+    process.env.REDIS_URL = "redis://secret@localhost:6379";
+    process.env.AUTH_ENCRYPTION_KEY = "super-secret-key";
+
+    try {
+      const pythonBin = resolveDefaultPythonExecutable(repoRootDir);
+      const baseConfig = {
+        engine: "colmap_openmvs" as const,
+        targetMaxBytes: MODEL_TARGET_MAX_BYTE_SIZE,
+        hardMaxBytes: MODEL_HARD_MAX_BYTE_SIZE,
+        targetTriangles: 3_000,
+        maxTextureSizePx: 512,
+        enableKtx2: true,
+        enableMeshopt: true,
+        timeoutSeconds: 30,
+        maxMemoryMb: 2048,
+        maxCpuThreads: 2,
+      };
+
+      const processor = new PythonPhotogrammetryProcessor({
+        photoStorageDir: photoDir,
+        modelStorageDir: modelDir,
+        tempWorkRoot: workRoot,
+        pythonExecutable: pythonBin,
+        pythonModuleRoot: harnessRoot,
+        pipelineConfig: baseConfig,
+      });
+
+      const jobRepo = new InMemoryJobRepo();
+      jobRepo.photos.set(CAPTURE_ID, photos);
+
+      // 1. Secret stripping + permanent failure handling
+      jobRepo.jobs.set(JOB_ID, makeQueuedJob(3));
+      const runner = new CaptureJobRunner(jobRepo, processor, {
+        workerId: "worker-iso",
+        jobTimeoutMs: 5_000,
+      });
+      await assert.rejects(
+        () => runner.execute(makePayload(), 0),
+        (err: unknown) =>
+          err instanceof PermanentProcessingError &&
+          err.code === "photogrammetry_engine_unavailable",
+      );
+      assert.deepEqual(await readdir(workRoot), []);
+      assert.deepEqual(await readdir(modelDir), []);
+
+      // 2. OOM (exit code 137) -> permanent oom_killed failure
+      await writeFile(modeFile, "oom");
+      jobRepo.jobs.set(JOB_ID, makeQueuedJob(3));
+      await assert.rejects(
+        () => runner.execute(makePayload(), 0),
+        (err: unknown) => err instanceof PermanentProcessingError && err.code === "oom_killed",
+      );
+      assert.deepEqual(await readdir(workRoot), []);
+
+      // 3. Timeout kills child process cleanly and cleans staging workspace
+      await writeFile(modeFile, "timeout");
+      jobRepo.jobs.set(JOB_ID, makeQueuedJob(1));
+      const timeoutRunner = new CaptureJobRunner(jobRepo, processor, {
+        workerId: "worker-to",
+        jobTimeoutMs: 150,
+        heartbeatIntervalMs: 50,
+      });
+      await assert.rejects(
+        () => timeoutRunner.execute(makePayload(), 0),
+        (err: unknown) =>
+          err instanceof PermanentProcessingError && err.code === "processing_timeout",
+      );
+      assert.deepEqual(await readdir(workRoot), []);
+    } finally {
+      if (prevDb === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = prevDb;
+      if (prevRedis === undefined) delete process.env.REDIS_URL;
+      else process.env.REDIS_URL = prevRedis;
+      if (prevKey === undefined) delete process.env.AUTH_ENCRYPTION_KEY;
+      else process.env.AUTH_ENCRYPTION_KEY = prevKey;
+    }
+  });
+
+  it("runs end-to-end Python pipeline + Meshopt + Khronos gltf-validator and supports immutable versioned reprocessing", async () => {
+    const pythonBin = resolveDefaultPythonExecutable(repoRootDir);
+    const glbToolsCmd = resolveDefaultGlbToolsCommand(workerPackageRoot);
+    assert.ok(glbToolsCmd, "glb-tools-cli entrypoint must resolve");
+
+    // Verify Python worker packages are installed before running full pipeline integration
+    try {
+      await execFileAsync(pythonBin, ["-c", "import photogrammetry_worker, trimesh, xatlas"], {
+        env: { ...process.env, PYTHONPATH: pythonModuleRoot },
+        timeout: 10_000,
+      });
+    } catch {
+      return;
+    }
+
+    const caseDir = await mkdtemp(path.join(tempDir, "e2e-3d-"));
+    const photoDir = path.join(caseDir, "photos");
+    const modelDir = path.join(caseDir, "models");
+    const workRoot = path.join(caseDir, "work");
+    await mkdir(photoDir, { recursive: true });
+    await mkdir(modelDir, { recursive: true });
+    await mkdir(workRoot, { recursive: true });
+
+    const pngBytes = makeValidRgbPng(1280, 720, [204, 128, 72]);
+    const photos: CapturePhotoInput[] = [];
+    for (const [idx, slot] of CAPTURE_REQUIRED_SLOTS.entries()) {
+      const storageKey = `30000000-0000-4000-8000-${String(idx + 1).padStart(12, "0")}.png`;
+      await writeFile(path.join(photoDir, storageKey), pngBytes);
+      photos.push({
+        id: `40000000-0000-4000-8000-${String(idx + 1).padStart(12, "0")}`,
+        slotKey: slot.slotKey,
+        angleGroup: slot.angleGroup,
+        storageKey,
+        sha256Hex: createHash("sha256").update(pngBytes).digest("hex"),
+        byteSize: pngBytes.byteLength,
+        width: 1280,
+        height: 720,
+      });
+    }
+
+    const processor = new PythonPhotogrammetryProcessor({
+      photoStorageDir: photoDir,
+      modelStorageDir: modelDir,
+      tempWorkRoot: workRoot,
+      pythonExecutable: pythonBin,
+      pythonModuleRoot,
+      glbToolsCommand: glbToolsCmd,
+      allowTestFixture: true,
+      pipelineConfig: {
+        engine: "test_fixture",
+        targetMaxBytes: MODEL_TARGET_MAX_BYTE_SIZE,
+        hardMaxBytes: MODEL_HARD_MAX_BYTE_SIZE,
+        targetTriangles: 3_000,
+        maxTextureSizePx: 512,
+        enableKtx2: true,
+        enableMeshopt: true,
+        timeoutSeconds: 120,
+        maxMemoryMb: 2048,
+        maxCpuThreads: 2,
+      },
+    });
+
+    const jobRepo = new InMemoryJobRepo();
+    jobRepo.photos.set(CAPTURE_ID, photos);
+    jobRepo.jobs.set(JOB_ID, makeQueuedJob(2));
+
+    const runner = new CaptureJobRunner(jobRepo, processor, {
+      workerId: "worker-e2e",
+      heartbeatIntervalMs: 1_000,
+      jobTimeoutMs: 120_000,
+    });
+
+    const outcome1 = await runner.execute(makePayload(), 0);
+    assert.equal(outcome1.kind, "succeeded");
+    assert.equal(jobRepo.artifacts.length, 1);
+
+    const artifact1 = jobRepo.artifacts[0]!;
+    assert.equal(artifact1.artifactVersion, 1);
+    assert.equal(artifact1.eligibleForPublish, true);
+    assert.equal(artifact1.validationReport.valid, true);
+    assert.equal(artifact1.validationReport.validatorName, "gltf-validator");
+    assert.equal(artifact1.validationReport.errorCount, 0);
+    assert.equal(artifact1.compression.meshoptApplied, true);
+    assert.equal(artifact1.dimensions.centeredBaseAtOrigin, true);
+    assert.ok(artifact1.byteSize > 0 && artifact1.byteSize < MODEL_TARGET_MAX_BYTE_SIZE);
+    assert.ok(artifact1.triangleCount <= 3_500);
+    assert.equal(artifact1.qualityMetrics.componentCountBeforeCleanup, 4);
+    assert.equal(artifact1.qualityMetrics.componentCountAfterCleanup, 2);
+
+    // Open exported Meshopt GLB with glTF-Transform NodeIO + MeshoptDecoder to prove reference decode works
+    await MeshoptDecoder.ready;
+    const io = new NodeIO()
+      .registerExtensions(ALL_EXTENSIONS)
+      .registerDependencies({ "meshopt.decoder": MeshoptDecoder });
+    const glbBytes1 = new Uint8Array(await readFile(path.join(modelDir, artifact1.storageKey)));
+    const doc = await io.readBinary(glbBytes1);
+    assert.ok(doc.getRoot().listMeshes().length > 0);
+    assert.ok(doc.getRoot().listTextures().length > 0);
+
+    // Temp work root must be completely clean after run
+    assert.deepEqual(await readdir(workRoot), []);
+
+    // Reprocessing creates immutable v2 without touching v1
+    jobRepo.jobs.set(JOB_ID, makeQueuedJob(2));
+    const outcome2 = await runner.execute(makePayload(), 0);
+    assert.equal(outcome2.kind, "succeeded");
+    assert.equal(jobRepo.artifacts.length, 2);
+    const artifact2 = jobRepo.artifacts[1]!;
+    assert.equal(artifact2.artifactVersion, 2);
+    assert.notEqual(artifact2.storageKey, artifact1.storageKey);
+    const modelFiles = await readdir(modelDir);
+    assert.equal(modelFiles.length, 2);
   });
 });

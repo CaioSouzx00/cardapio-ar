@@ -38,8 +38,16 @@ jobs:
           node-version: 22
           cache: pnpm
 
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Install Python worker dependencies
+        run: python -m pip install --upgrade pip && pip install -e "apps/photogrammetry-worker[dev]"
 
       - name: Format check
         run: pnpm format:check
@@ -49,6 +57,9 @@ jobs:
 
       - name: Typecheck
         run: pnpm typecheck
+
+      - name: Python worker tests
+        run: pytest apps/photogrammetry-worker/tests -v
 
       - name: Test
         run: pnpm test

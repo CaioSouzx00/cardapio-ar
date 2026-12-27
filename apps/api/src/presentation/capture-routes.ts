@@ -216,6 +216,49 @@ export function createCaptureRoutes(
       const job = await captures.getProcessingJob(c.get("session").restaurantId, dishId, captureId);
       return job ? c.json(toCaptureProcessingJobDto(job)) : c.json({ error: "not_found" }, 404);
     })
+    .post("/admin/dishes/:id/captures/:captureId/reprocess", requireSession, async (c) => {
+      if (!captures) return c.json({ error: "not_found" }, 404);
+      const dishId = parseUuid(c, "id");
+      const captureId = parseUuid(c, "captureId");
+      if (!dishId || !captureId) return c.json({ error: "invalid_request" }, 400);
+
+      const session = c.get("session");
+      const requeued = await captures.reprocessCapture(session.restaurantId, dishId, captureId);
+      console.info(
+        JSON.stringify({
+          event: "capture.reprocess_requested",
+          restaurantId: session.restaurantId,
+          dishId,
+          captureId,
+          jobId: requeued.processingJob?.id ?? null,
+        }),
+      );
+      return c.json(toCaptureSessionDto(requeued));
+    })
+    .get("/admin/dishes/:id/captures/:captureId/model", requireSession, async (c) => {
+      if (!captures) return c.json({ error: "not_found" }, 404);
+      const dishId = parseUuid(c, "id");
+      const captureId = parseUuid(c, "captureId");
+      if (!dishId || !captureId) return c.json({ error: "invalid_request" }, 400);
+
+      const found = await captures.readModelArtifactContent(
+        c.get("session").restaurantId,
+        dishId,
+        captureId,
+      );
+      if (!found) return c.json({ error: "not_found" }, 404);
+      c.header("Content-Type", "model/gltf-binary");
+      c.header("Cache-Control", "private, no-store");
+      c.header("X-Content-Type-Options", "nosniff");
+      c.header(
+        "Content-Disposition",
+        `inline; filename="dish-${dishId}-v${found.artifact.artifactVersion}.glb"`,
+      );
+      c.header("ETag", `"${found.artifact.sha256Hex}"`);
+      return c.body(
+        new Uint8Array(found.content.buffer, found.content.byteOffset, found.content.byteLength),
+      );
+    })
     .get("/admin/dishes/:id/captures/:captureId/photos/:photoId", requireSession, async (c) => {
       if (!captures) return c.json({ error: "not_found" }, 404);
       const dishId = parseUuid(c, "id");

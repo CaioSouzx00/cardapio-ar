@@ -30,6 +30,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   dish_not_found: "Prato ou sessão de captura não encontrados.",
   capture_not_found: "Prato ou sessão de captura não encontrados.",
   capture_locked: "Esta captura já foi enviada e não pode mais ser alterada.",
+  capture_not_submitted: "A captura precisa estar enviada antes de ser reprocessada.",
+  processing_in_progress: "Já existe um processamento em andamento para esta captura.",
   capture_incomplete:
     "O servidor bloqueou o envio porque o conjunto de fotos ainda está incompleto.",
   insufficient_resolution: "Uma das fotos está abaixo da resolução mínima exigida pelo protocolo.",
@@ -128,6 +130,14 @@ export function getCaptureProcessingJob(
   );
 }
 
+export function reprocessCapture(dishId: string, captureId: string): Promise<CaptureSessionDto> {
+  return requestCaptureJson(
+    rpc.admin.dishes[":id"].captures[":captureId"].reprocess.$post({
+      param: { id: dishId, captureId },
+    }),
+  );
+}
+
 export type CaptureClientApi = {
   listDishCaptures: typeof listDishCaptures;
   createOrResumeServerCapture: typeof createOrResumeServerCapture;
@@ -135,6 +145,7 @@ export type CaptureClientApi = {
   deleteCapturePhotoSlot: typeof deleteCapturePhotoSlot;
   submitServerCapture: typeof submitServerCapture;
   getCaptureProcessingJob: typeof getCaptureProcessingJob;
+  reprocessCapture: typeof reprocessCapture;
 };
 
 export const defaultCaptureClientApi: CaptureClientApi = {
@@ -144,6 +155,7 @@ export const defaultCaptureClientApi: CaptureClientApi = {
   deleteCapturePhotoSlot,
   submitServerCapture,
   getCaptureProcessingJob,
+  reprocessCapture,
 };
 
 export function submitServerCapture(dishId: string, captureId: string): Promise<CaptureSessionDto> {

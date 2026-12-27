@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -7,7 +8,8 @@ import { CAPTURE_REQUIRED_SLOTS, evaluateCaptureProtocol } from "@cardapio/contr
 import { createApp } from "../app.js";
 import { sanitizeAndInspectCaptureImage } from "../application/image-sanitizer.js";
 import { hashPassword } from "../application/password.js";
-import { CaptureDomainError } from "../domain/capture.js";
+import { CaptureDomainError, type CaptureModelArtifact } from "../domain/capture.js";
+import { LocalModelStorage } from "../infrastructure/local-model-storage.js";
 import { LocalPhotoStorage } from "../infrastructure/local-photo-storage.js";
 import {
   DISH_A,
@@ -27,6 +29,7 @@ import {
 
 let testPasswordHash = "";
 let tempStorageDir = "";
+let tempModelDir = "";
 
 function buildCaptureTestApp(options?: { failQueueDispatch?: boolean }) {
   const captureRepository = new InMemoryCaptureRepo();
@@ -46,6 +49,7 @@ function buildCaptureTestApp(options?: { failQueueDispatch?: boolean }) {
     {
       captureRepository,
       photoStorage: new LocalPhotoStorage(tempStorageDir),
+      modelStorage: new LocalModelStorage(tempModelDir),
       outboxDispatcher,
     },
   );
@@ -55,10 +59,12 @@ function buildCaptureTestApp(options?: { failQueueDispatch?: boolean }) {
 before(async () => {
   testPasswordHash = await hashPassword(TEST_PASSWORD);
   tempStorageDir = await mkdtemp(path.join(os.tmpdir(), "cardapio-capture-test-"));
+  tempModelDir = await mkdtemp(path.join(os.tmpdir(), "cardapio-model-test-"));
 });
 
 after(async () => {
   if (tempStorageDir) await rm(tempStorageDir, { recursive: true, force: true });
+  if (tempModelDir) await rm(tempModelDir, { recursive: true, force: true });
 });
 
 describe("capture protocol and image sanitizer", () => {
@@ -319,5 +325,203 @@ describe("capture API endpoints, authorization, and authoritative submission gat
       headers: { Cookie: cookieB },
     });
     assert.equal(crossTenantJob.status, 404);
+  });
+
+  it("streams validated GLB artifacts only to authorized restaurant admins and supports safe reprocessing", async () => {
+    const { app, captureRepository, outboxDispatcher } = buildCaptureTestApp();
+    const cookieA = await loginTestUser(app, "a@example.test");
+    const cookieB = await loginTestUser(app, "b@example.test");
+
+    const createRes = await app.request(`/admin/dishes/${DISH_A}/captures`, {
+      method: "POST",
+      headers: { Origin: TEST_ORIGIN, Cookie: cookieA, "Content-Type": "application/json" },
+      body: JSON.stringify({ protocolVersion: "v1" }),
+    });
+    const draft = (await createRes.json()) as { id: string };
+
+    // Reprocess is rejected while still in draft
+    const draftReprocess = await app.request(
+      `/admin/dishes/${DISH_A}/captures/${draft.id}/reprocess`,
+      { method: "POST", headers: { Origin: TEST_ORIGIN, Cookie: cookieA } },
+    );
+    assert.equal(draftReprocess.status, 409);
+
+    const jpegBytes = makeSyntheticJpeg(1280, 720);
+    for (const slot of CAPTURE_REQUIRED_SLOTS) {
+      const putRes = await uploadSlotRequest(app, cookieA, DISH_A, draft.id, slot, jpegBytes);
+      assert.equal(putRes.status, 200);
+    }
+
+    const submitRes = await app.request(`/admin/dishes/${DISH_A}/captures/${draft.id}/submit`, {
+      method: "POST",
+      headers: { Origin: TEST_ORIGIN, Cookie: cookieA },
+    });
+    assert.equal(submitRes.status, 200);
+
+    // Reprocess while job is queued/processing returns 409
+    const busyReprocess = await app.request(
+      `/admin/dishes/${DISH_A}/captures/${draft.id}/reprocess`,
+      { method: "POST", headers: { Origin: TEST_ORIGIN, Cookie: cookieA } },
+    );
+    assert.equal(busyReprocess.status, 409);
+
+    // Model download returns 404 before a validated artifact exists
+    const missingModel = await app.request(`/admin/dishes/${DISH_A}/captures/${draft.id}/model`, {
+      headers: { Cookie: cookieA },
+    });
+    assert.equal(missingModel.status, 404);
+
+    // Failed validation artifact must never be served
+    const failedKey = "99999999-9999-4999-8999-000000000001.glb";
+    const fakeGlb = Buffer.from("glTF\x02\x00\x00\x00\x0c\x00\x00\x00");
+    await writeFile(path.join(tempModelDir, failedKey), fakeGlb);
+    const job = captureRepository.jobs.get(draft.id)!;
+    const baseArtifact: CaptureModelArtifact = {
+      id: "99999999-9999-4999-8999-000000000001",
+      restaurantId: job.restaurantId,
+      dishId: DISH_A,
+      captureId: draft.id,
+      jobId: job.id,
+      artifactVersion: 1,
+      format: "glb",
+      storageKey: failedKey,
+      sha256Hex: createHash("sha256").update(fakeGlb).digest("hex"),
+      byteSize: fakeGlb.byteLength,
+      triangleCount: 1_200,
+      vertexCount: 700,
+      textureCount: 1,
+      pipelineVersion: "1.0.0",
+      engine: "colmap_openmvs",
+      engineVersion: "colmap-3.11",
+      toolVersions: { trimesh: "5.2.6" },
+      pipelineConfig: {
+        engine: "colmap_openmvs",
+        targetMaxBytes: 10 * 1024 * 1024,
+        hardMaxBytes: 12 * 1024 * 1024,
+        targetTriangles: 35_000,
+        maxTextureSizePx: 1024,
+        enableKtx2: true,
+        enableMeshopt: true,
+        timeoutSeconds: 300,
+        maxMemoryMb: 2048,
+        maxCpuThreads: 4,
+      },
+      dimensions: {
+        widthMeters: 0.28,
+        heightMeters: 0.09,
+        depthMeters: 0.28,
+        min: [-0.14, 0, -0.14],
+        max: [0.14, 0.09, 0.14],
+        centeredBaseAtOrigin: true,
+      },
+      compression: {
+        ktx2Applied: false,
+        ktx2Requested: true,
+        ktx2Reason: "ktx_cli_unavailable_fallback_png",
+        meshoptApplied: true,
+        meshoptRequested: true,
+        meshoptReason: "meshopt_validated_with_decoder",
+      },
+      qualityMetrics: {
+        byteSize: fakeGlb.byteLength,
+        targetMaxBytes: 10 * 1024 * 1024,
+        hardMaxBytes: 12 * 1024 * 1024,
+        withinTargetBudget: true,
+        qualityToleranceUsed: false,
+        qualityProofSummary: null,
+        triangleCount: 1_200,
+        originalTriangleCount: 4_000,
+        vertexCount: 700,
+        meshCount: 1,
+        materialCount: 1,
+        textureCount: 1,
+        textureMaxResolutionPx: 1024,
+        hasUvs: true,
+        hasTextures: true,
+        componentCountBeforeCleanup: 2,
+        componentCountAfterCleanup: 1,
+      },
+      validationStatus: "failed",
+      validationReport: {
+        valid: false,
+        validatorName: "gltf-validator",
+        validatorVersion: "2.0.0",
+        errorCount: 1,
+        warningCount: 0,
+        checks: {
+          glbHeaderValid: true,
+          jsonChunkValid: false,
+          viewerOpenable: false,
+          coherentScale: true,
+          coherentOrientation: true,
+          visibleTexture: false,
+          withinSizeBudget: true,
+        },
+        issues: ["Invalid GLB"],
+      },
+      eligibleForPublish: false,
+      publishedAt: null,
+      createdAt: new Date(),
+    };
+    captureRepository.artifacts.set(draft.id, [baseArtifact]);
+
+    const failedModelRes = await app.request(`/admin/dishes/${DISH_A}/captures/${draft.id}/model`, {
+      headers: { Cookie: cookieA },
+    });
+    assert.equal(failedModelRes.status, 404);
+
+    // Passed artifact streams cleanly to owner and blocks unauth / cross-tenant
+    const passedKey = "99999999-9999-4999-8999-000000000002.glb";
+    await writeFile(path.join(tempModelDir, passedKey), fakeGlb);
+    captureRepository.artifacts.set(draft.id, [
+      baseArtifact,
+      {
+        ...baseArtifact,
+        id: "99999999-9999-4999-8999-000000000002",
+        artifactVersion: 2,
+        storageKey: passedKey,
+        validationStatus: "passed",
+        eligibleForPublish: true,
+      },
+    ]);
+
+    const unauthModel = await app.request(`/admin/dishes/${DISH_A}/captures/${draft.id}/model`);
+    assert.equal(unauthModel.status, 401);
+
+    const crossTenantModel = await app.request(
+      `/admin/dishes/${DISH_A}/captures/${draft.id}/model`,
+      { headers: { Cookie: cookieB } },
+    );
+    assert.equal(crossTenantModel.status, 404);
+
+    const okModel = await app.request(`/admin/dishes/${DISH_A}/captures/${draft.id}/model`, {
+      headers: { Cookie: cookieA },
+    });
+    assert.equal(okModel.status, 200);
+    assert.equal(okModel.headers.get("content-type"), "model/gltf-binary");
+    assert.equal(okModel.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(okModel.headers.get("cache-control"), "no-store");
+    assert.deepEqual(Buffer.from(await okModel.arrayBuffer()), fakeGlb);
+
+    // Once job finishes, reprocessing requires valid origin and re-arms outbox
+    job.status = "succeeded";
+    job.finishedAt = new Date();
+    const badOriginReprocess = await app.request(
+      `/admin/dishes/${DISH_A}/captures/${draft.id}/reprocess`,
+      { method: "POST", headers: { Origin: "https://evil.example", Cookie: cookieA } },
+    );
+    assert.equal(badOriginReprocess.status, 403);
+
+    const reprocessOk = await app.request(
+      `/admin/dishes/${DISH_A}/captures/${draft.id}/reprocess`,
+      { method: "POST", headers: { Origin: TEST_ORIGIN, Cookie: cookieA } },
+    );
+    assert.equal(reprocessOk.status, 200);
+    const reprocessedBody = (await reprocessOk.json()) as {
+      processingJob: { status: string; modelArtifact: { artifactVersion: number } | null } | null;
+    };
+    assert.equal(reprocessedBody.processingJob?.status, "queued");
+    assert.equal(reprocessedBody.processingJob?.modelArtifact?.artifactVersion, 2);
+    assert.equal(outboxDispatcher.dispatched.length, 2);
   });
 });

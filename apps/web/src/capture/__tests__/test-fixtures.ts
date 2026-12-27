@@ -106,6 +106,7 @@ export function createFakeCaptureApi(): CaptureClientApi {
     failureCode: null,
     failureReason: null,
     updatedAt: "2026-12-25T12:10:00.000Z",
+    modelArtifact: null,
   };
 
   return {
@@ -138,6 +139,14 @@ export function createFakeCaptureApi(): CaptureClientApi {
       }),
     ),
     getCaptureProcessingJob: vi.fn(async () => queuedJob),
+    reprocessCapture: vi.fn(
+      async (): Promise<CaptureSessionDto> => ({
+        ...baseSession,
+        status: "submitted",
+        submittedAt: "2026-12-25T12:10:00.000Z",
+        processingJob: queuedJob,
+      }),
+    ),
   };
 }
 

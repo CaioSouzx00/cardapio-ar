@@ -249,6 +249,7 @@ describe("DishCaptureFlow mobile-first guided capture", () => {
           failureCode: null,
           failureReason: null,
           updatedAt: "2026-12-25T12:10:02.000Z",
+          modelArtifact: null,
         };
       }
       return {
@@ -266,6 +267,7 @@ describe("DishCaptureFlow mobile-first guided capture", () => {
         failureCode: null,
         failureReason: null,
         updatedAt: "2026-12-25T12:10:03.000Z",
+        modelArtifact: null,
       };
     });
 
@@ -335,6 +337,7 @@ describe("DishCaptureFlow mobile-first guided capture", () => {
             failureCode: "processing_timeout",
             failureReason: "O processamento excedeu o tempo limite configurado.",
             updatedAt: "2026-12-25T12:15:00.000Z",
+            modelArtifact: null,
           },
         },
       ],
@@ -354,5 +357,145 @@ describe("DishCaptureFlow mobile-first guided capture", () => {
     expect(
       screen.getByText("Motivo da falha: O processamento excedeu o tempo limite configurado."),
     ).toBeTruthy();
+  });
+
+  it("renders model artifact metrics, eligibility, and allows requesting reprocessing", async () => {
+    const api = createFakeCaptureApi();
+    api.listDishCaptures = vi.fn(
+      async (): Promise<CaptureSessionDto[]> => [
+        {
+          id: "55555555-5555-4555-8555-000000000010",
+          dishId: TEST_DISH.id,
+          status: "submitted",
+          protocolVersion: "v1",
+          createdAt: "2026-12-25T12:00:00.000Z",
+          updatedAt: "2026-12-25T12:10:00.000Z",
+          submittedAt: "2026-12-25T12:10:00.000Z",
+          photos: [],
+          validation: {
+            complete: true,
+            totalCaptured: 20,
+            minTotalPhotos: 20,
+            maxTotalPhotos: 36,
+            missingRequiredSlots: [],
+            invalidResolutionSlots: [],
+            exceedsMaxPhotos: false,
+            groupProgress: {
+              ring_low: { captured: 12, required: 12, missingSlots: [] },
+              ring_high: { captured: 6, required: 6, missingSlots: [] },
+              top: { captured: 2, required: 2, missingSlots: [] },
+            },
+          },
+          processingJob: {
+            id: "77777777-7777-4777-8777-000000000010",
+            captureId: "55555555-5555-4555-8555-000000000010",
+            dishId: TEST_DISH.id,
+            status: "succeeded",
+            attemptCount: 1,
+            maxAttempts: 5,
+            queuedAt: "2026-12-25T12:10:00.000Z",
+            startedAt: "2026-12-25T12:10:01.000Z",
+            lastHeartbeatAt: "2026-12-25T12:10:15.000Z",
+            finishedAt: "2026-12-25T12:10:15.000Z",
+            durationMs: 14_000,
+            failureCode: null,
+            failureReason: null,
+            updatedAt: "2026-12-25T12:10:15.000Z",
+            modelArtifact: {
+              id: "99999999-9999-4999-8999-000000000010",
+              captureId: "55555555-5555-4555-8555-000000000010",
+              dishId: TEST_DISH.id,
+              jobId: "77777777-7777-4777-8777-000000000010",
+              artifactVersion: 2,
+              format: "glb",
+              sha256Hex: "a".repeat(64),
+              byteSize: 2_500_000,
+              triangleCount: 18_400,
+              vertexCount: 9_600,
+              textureCount: 1,
+              pipelineVersion: "1.0.0",
+              engine: "colmap_openmvs",
+              engineVersion: "colmap-3.11",
+              toolVersions: { trimesh: "5.2.6" },
+              dimensions: {
+                widthMeters: 0.28,
+                heightMeters: 0.09,
+                depthMeters: 0.28,
+                min: [-0.14, 0, -0.14],
+                max: [0.14, 0.09, 0.14],
+                centeredBaseAtOrigin: true,
+              },
+              compression: {
+                ktx2Applied: false,
+                ktx2Requested: true,
+                ktx2Reason: "ktx_cli_unavailable_fallback_png",
+                meshoptApplied: true,
+                meshoptRequested: true,
+                meshoptReason: "meshopt_validated_with_decoder",
+              },
+              qualityMetrics: {
+                byteSize: 2_500_000,
+                targetMaxBytes: 10 * 1024 * 1024,
+                hardMaxBytes: 12 * 1024 * 1024,
+                withinTargetBudget: true,
+                qualityToleranceUsed: false,
+                qualityProofSummary: null,
+                triangleCount: 18_400,
+                originalTriangleCount: 64_000,
+                vertexCount: 9_600,
+                meshCount: 1,
+                materialCount: 1,
+                textureCount: 1,
+                textureMaxResolutionPx: 1024,
+                hasUvs: true,
+                hasTextures: true,
+                componentCountBeforeCleanup: 3,
+                componentCountAfterCleanup: 1,
+              },
+              validationStatus: "passed",
+              validationReport: {
+                valid: true,
+                validatorName: "gltf-validator",
+                validatorVersion: "2.0.0",
+                errorCount: 0,
+                warningCount: 0,
+                checks: {
+                  glbHeaderValid: true,
+                  jsonChunkValid: true,
+                  viewerOpenable: true,
+                  coherentScale: true,
+                  coherentOrientation: true,
+                  visibleTexture: true,
+                  withinSizeBudget: true,
+                },
+                issues: [],
+              },
+              eligibleForPublish: true,
+              publishedAt: null,
+              downloadUrl: `/api/admin/dishes/${TEST_DISH.id}/captures/55555555-5555-4555-8555-000000000010/model`,
+              createdAt: "2026-12-25T12:10:15.000Z",
+            },
+          },
+        },
+      ],
+    );
+
+    render(
+      <DishCaptureFlow
+        dish={TEST_DISH}
+        onBack={vi.fn()}
+        draftStore={new MemoryDraftStore()}
+        captureApi={api}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByText("Elegível para publicação")).toBeTruthy());
+    expect(screen.getByText(/Tamanho: 2\.38 MB/i)).toBeTruthy();
+    expect(screen.getByText(/Pipeline: v1\.0\.0 \(colmap_openmvs\)/i)).toBeTruthy();
+    expect(screen.getByText("Meshopt")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Visualizar modelo 3D" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Reprocessar" }));
+    await waitFor(() => expect(api.reprocessCapture).toHaveBeenCalledTimes(1));
   });
 });
