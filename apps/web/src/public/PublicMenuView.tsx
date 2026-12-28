@@ -14,6 +14,9 @@ const ModelPreviewViewer = React.lazy(() =>
     default: module.ModelPreviewViewer,
   })),
 );
+const PublicArAction = React.lazy(() =>
+  import("./PublicArAction").then((module) => ({ default: module.PublicArAction })),
+);
 
 const categoryNames: Record<DishCategory, string> = {
   entrada: "Entrada",
@@ -225,9 +228,6 @@ export function PublicMenuView({ token }: { token: string }) {
                   let unavailableReason: string | null = null;
                   if (d.publishedModel === null) {
                     unavailableReason = "Modelo 3D ainda não disponível para este prato.";
-                  } else if (!viewerSupported) {
-                    unavailableReason =
-                      "Visualização 3D não suportada neste navegador ou aparelho.";
                   } else if (hasPermanentFailure && !is3dOpen) {
                     unavailableReason = dishFailure.message;
                   }
@@ -278,7 +278,7 @@ export function PublicMenuView({ token }: { token: string }) {
                               aria-expanded={is3dOpen}
                               onClick={() => (is3dOpen ? setOpen3dDishId(null) : openDish3d(d.id))}
                             >
-                              {is3dOpen ? "Fechar visualização 3D" : "Ver em 3D"}
+                              {is3dOpen ? "Fechar visualização 3D" : "Ver na mesa"}
                             </button>
                           )}
                         </div>
@@ -344,26 +344,49 @@ export function PublicMenuView({ token }: { token: string }) {
                               <Suspense
                                 fallback={
                                   <div className="menu-3d-loading">
-                                    <p className="job-status-meta">Carregando visualização 3D…</p>
-                                    <button
-                                      type="button"
-                                      className="secondary"
-                                      onClick={() => setOpen3dDishId(null)}
-                                    >
-                                      Voltar para visualização 2D
-                                    </button>
+                                    Preparando realidade aumentada…
                                   </div>
                                 }
                               >
-                                <ModelPreviewViewer
-                                  downloadUrl={d.publishedModel.url}
-                                  dishLabel={`Visualização 3D de ${d.name}`}
-                                  credentials="omit"
-                                  fallback2dUrl={d.coverImageUrl}
-                                  fallback2dAlt={d.name}
-                                  onFailure={(failure) => handleViewerFailure(d.id, failure)}
+                                <PublicArAction
+                                  modelUrl={d.publishedModel.url}
+                                  dishName={d.name}
+                                  onUnsupported={() =>
+                                    handleViewerFailure(d.id, {
+                                      category: "unsupported_device",
+                                      message:
+                                        "A realidade aumentada não está disponível neste aparelho. Exibindo a foto do prato.",
+                                      recoverable: false,
+                                    })
+                                  }
+                                  onCancelled={() => undefined}
                                 />
                               </Suspense>
+                              {viewerSupported && (
+                                <Suspense
+                                  fallback={
+                                    <div className="menu-3d-loading">
+                                      <p className="job-status-meta">Carregando visualização 3D…</p>
+                                      <button
+                                        type="button"
+                                        className="secondary"
+                                        onClick={() => setOpen3dDishId(null)}
+                                      >
+                                        Voltar para visualização 2D
+                                      </button>
+                                    </div>
+                                  }
+                                >
+                                  <ModelPreviewViewer
+                                    downloadUrl={d.publishedModel.url}
+                                    dishLabel={`Visualização 3D de ${d.name}`}
+                                    credentials="omit"
+                                    fallback2dUrl={d.coverImageUrl}
+                                    fallback2dAlt={d.name}
+                                    onFailure={(failure) => handleViewerFailure(d.id, failure)}
+                                  />
+                                </Suspense>
+                              )}
                             </ViewerErrorBoundary>
                           )}
                         </div>

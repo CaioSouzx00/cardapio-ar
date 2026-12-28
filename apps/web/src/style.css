@@ -677,6 +677,16 @@ button:disabled {
   gap: 0.45rem;
   margin-top: 0.6rem;
 }
+
+.public-ar-action {
+  display: grid;
+  gap: 0.65rem;
+  margin-block: 0.75rem;
+}
+
+.public-ar-action p {
+  margin: 0;
+}
 .menu-item-3d-actions button {
   min-height: 38px;
   padding: 0.45rem 0.8rem;
