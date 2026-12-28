@@ -1,5 +1,6 @@
 import React, { Suspense } from "react";
 import type { DishCategory, PublicDishDto } from "@cardapio/contracts";
+import { api, requestJson } from "../shared/api/client";
 
 const ModelPreviewViewer = React.lazy(() =>
   import("../shared/components/ModelPreviewViewer").then((module) => ({
@@ -55,14 +56,17 @@ export function PublicMenuView({ token }: { token: string }) {
   React.useEffect(() => {
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 8000);
-    void fetch(`/api/public/tables/${encodeURIComponent(token)}`, {
-      signal: controller.signal,
-      credentials: "omit",
-    })
-      .then(async (response) => {
-        if (!response.ok) throw new Error("menu_unavailable");
-        setData((await response.json()) as typeof data);
-      })
+    void requestJson<{
+      restaurantName: string;
+      tableName: string;
+      dishes: PublicDishDto[];
+    }>(
+      api.public.tables[":token"].$get(
+        { param: { token } },
+        { init: { signal: controller.signal, credentials: "omit" } },
+      ),
+    )
+      .then((payload) => setData(payload))
       .catch(() => setFailed(true))
       .finally(() => window.clearTimeout(timeout));
     return () => {

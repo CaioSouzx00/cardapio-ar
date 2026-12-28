@@ -12,7 +12,7 @@ import {
 import {
   formatProcessingDuration,
   formatProcessingTimestamp,
-} from "../../capture/components/CaptureJobStatusCard";
+} from "../../shared/format/processing-time";
 import { ModelReviewPanel } from "./ModelReviewPanel";
 import { TableAdminSection } from "../tables/TableAdminSection";
 

@@ -7,7 +7,7 @@ import {
   type ModelRejectionNextAction,
   type ModelReviewStatus,
 } from "@cardapio/contracts";
-import { formatProcessingTimestamp } from "../../capture/components/CaptureJobStatusCard";
+import { formatProcessingTimestamp } from "../../shared/format/processing-time";
 
 const ModelPreviewViewer = React.lazy(() =>
   import("../../shared/components/ModelPreviewViewer").then((module) => ({
