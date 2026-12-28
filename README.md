@@ -132,7 +132,7 @@ pnpm dev
 - **Web (Vite)**: `http://localhost:5173` (encaminha `/api/*` para a API removendo o prefixo `/api`)
 - **API (Hono)**: `http://localhost:3000`
 - **Worker (BullMQ + Outbox)**: inicie em paralelo em outro terminal com `pnpm --filter @cardapio/worker dev`
-- **Modo enxuto compilado (menor memória/latência local)**: após `pnpm build`, execute `node apps/api/dist/index.js`, `node apps/worker/dist/index.js` e `pnpm --filter @cardapio/web preview --port 5173`
+- **Modo enxuto compilado (menor memória/latência local)**: após `pnpm build`, execute `node apps/api/dist/main.js`, `node apps/worker/dist/index.js` e `pnpm --filter @cardapio/web preview --port 5173`
 - **Liveness**: `GET http://localhost:3000/health/live` → `{"status":"ok"}`
 - **Readiness**: `GET http://localhost:3000/health/ready` → consulta o PostgreSQL e o Redis (se `REDIS_URL` configurada) e retorna HTTP `503` se indisponíveis
 
