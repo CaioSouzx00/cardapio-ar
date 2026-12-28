@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { PublicDishModelDto } from "./model-artifact.js";
+import { publicDishModelDtoSchema } from "./model-artifact.js";
 
 export const dishCategories = [
   "entrada",
@@ -27,16 +27,29 @@ export const dishListQuerySchema = z
 export type DishInput = z.infer<typeof dishInputSchema>;
 export type DishCategory = (typeof dishCategories)[number];
 
-export type DishDto = DishInput & {
-  id: string;
-  active: boolean;
-  publishedModelArtifactId: string | null;
-  publishedModelVersion: number | null;
-  createdAt: string;
-  updatedAt: string;
-};
+export const dishDtoSchema = dishInputSchema
+  .extend({
+    id: z.string().uuid(),
+    active: z.boolean(),
+    publishedModelArtifactId: z.string().uuid().nullable(),
+    publishedModelVersion: z.number().int().min(1).nullable(),
+    createdAt: z.string().datetime(),
+    updatedAt: z.string().datetime(),
+  })
+  .strict();
+export type DishDto = z.infer<typeof dishDtoSchema>;
 
-export type PublicDishDto = Pick<
-  DishInput,
-  "name" | "description" | "priceCents" | "category" | "coverImageUrl"
-> & { id: string; publishedModel: PublicDishModelDto | null };
+export const publicDishDtoSchema = dishInputSchema
+  .pick({
+    name: true,
+    description: true,
+    priceCents: true,
+    category: true,
+    coverImageUrl: true,
+  })
+  .extend({
+    id: z.string().uuid(),
+    publishedModel: publicDishModelDtoSchema.nullable(),
+  })
+  .strict();
+export type PublicDishDto = z.infer<typeof publicDishDtoSchema>;
