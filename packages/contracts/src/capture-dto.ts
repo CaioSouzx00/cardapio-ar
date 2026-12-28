@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { captureProcessingJobDtoSchema, type CaptureProcessingJobDto } from "./capture-job.js";
+import {
+  captureProcessingJobDtoSchema,
+  type CaptureProcessingJobDto,
+} from "./capture-job/index.js";
 import {
   CAPTURE_PROTOCOL_VERSION,
   captureAngleGroups,

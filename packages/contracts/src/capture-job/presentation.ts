@@ -1,58 +1,8 @@
-import { z } from "zod";
-import { CAPTURE_PROTOCOL_VERSION } from "./capture-protocol.js";
-import { captureModelArtifactDtoSchema } from "./model-artifact.js";
-
-export const CAPTURE_PROCESSING_QUEUE_NAME = "capture-processing" as const;
-export const CAPTURE_OUTBOX_EVENT_TYPE = "capture.processing.requested" as const;
-export const CAPTURE_JOB_DEFAULT_MAX_ATTEMPTS = 5;
-export const CAPTURE_OUTBOX_DEFAULT_MAX_ATTEMPTS = 10;
-
-export const captureProcessingStatuses = ["queued", "processing", "succeeded", "failed"] as const;
-export type CaptureProcessingStatus = (typeof captureProcessingStatuses)[number];
-export const captureProcessingStatusSchema = z.enum(captureProcessingStatuses);
-
-export const CAPTURE_JOB_ALLOWED_TRANSITIONS: Record<
+import type {
+  CaptureJobNextAction,
+  CaptureProcessingStage,
   CaptureProcessingStatus,
-  readonly CaptureProcessingStatus[]
-> = {
-  queued: ["processing", "failed"],
-  processing: ["queued", "succeeded", "failed"],
-  succeeded: ["queued"],
-  failed: ["queued"],
-};
-
-export function canTransitionCaptureJobStatus(
-  from: CaptureProcessingStatus,
-  to: CaptureProcessingStatus,
-  options?: { allowStaleReclaim?: boolean },
-): boolean {
-  if (from === "processing" && to === "processing") {
-    return Boolean(options?.allowStaleReclaim);
-  }
-  return CAPTURE_JOB_ALLOWED_TRANSITIONS[from].includes(to);
-}
-
-export function assertValidCaptureJobTransition(
-  from: CaptureProcessingStatus,
-  to: CaptureProcessingStatus,
-  options?: { allowStaleReclaim?: boolean },
-): void {
-  if (!canTransitionCaptureJobStatus(from, to, options)) {
-    throw new Error(`Invalid capture job transition: ${from} -> ${to}`);
-  }
-}
-
-export const captureProcessingStages = [
-  "photo_validation",
-  "ingest",
-  "photogrammetry",
-  "mesh_optimize",
-  "compress_export",
-  "validate",
-  "store",
-] as const;
-export type CaptureProcessingStage = (typeof captureProcessingStages)[number];
-export const captureProcessingStageSchema = z.enum(captureProcessingStages);
+} from "./status.js";
 
 export const CAPTURE_STAGE_LABELS: Record<CaptureProcessingStage, string> = {
   photo_validation: "Verificação de integridade das fotos",
@@ -67,16 +17,6 @@ export const CAPTURE_STAGE_LABELS: Record<CaptureProcessingStage, string> = {
 export function getCaptureStageLabel(stage: CaptureProcessingStage | null): string | null {
   return stage ? CAPTURE_STAGE_LABELS[stage] : null;
 }
-
-export const captureJobNextActions = [
-  "none",
-  "wait",
-  "review_model",
-  "retry_processing",
-  "retake_capture",
-] as const;
-export type CaptureJobNextAction = (typeof captureJobNextActions)[number];
-export const captureJobNextActionSchema = z.enum(captureJobNextActions);
 
 export const CAPTURE_JOB_STATUS_INFO: Record<
   CaptureProcessingStatus,
@@ -364,45 +304,3 @@ export function describeCaptureJobPresentation(input: {
     failureReason: null,
   };
 }
-
-export const captureProcessingJobPayloadSchema = z
-  .object({
-    jobId: z.string().uuid(),
-    captureId: z.string().uuid(),
-    dishId: z.string().uuid(),
-    restaurantId: z.string().uuid(),
-    protocolVersion: z.literal(CAPTURE_PROTOCOL_VERSION),
-  })
-  .strict();
-
-export type CaptureProcessingJobPayload = z.infer<typeof captureProcessingJobPayloadSchema>;
-
-export const captureProcessingJobDtoSchema = z
-  .object({
-    id: z.string().uuid(),
-    captureId: z.string().uuid(),
-    dishId: z.string().uuid(),
-    status: captureProcessingStatusSchema,
-    statusLabel: z.string().min(1).max(64),
-    statusMessage: z.string().min(1).max(300),
-    nextAction: captureJobNextActionSchema,
-    nextStepMessage: z.string().min(1).max(300).nullable(),
-    currentStage: captureProcessingStageSchema.nullable(),
-    currentStageLabel: z.string().min(1).max(120).nullable(),
-    progressPercent: z.number().int().min(0).max(100).nullable(),
-    progressUpdatedAt: z.string().datetime().nullable(),
-    attemptCount: z.number().int().min(0),
-    maxAttempts: z.number().int().min(1),
-    queuedAt: z.string().datetime(),
-    startedAt: z.string().datetime().nullable(),
-    lastHeartbeatAt: z.string().datetime().nullable(),
-    finishedAt: z.string().datetime().nullable(),
-    durationMs: z.number().int().min(0).nullable(),
-    failureCode: z.string().nullable(),
-    failureReason: z.string().nullable(),
-    updatedAt: z.string().datetime(),
-    modelArtifact: captureModelArtifactDtoSchema.nullable().default(null),
-  })
-  .strict();
-
-export type CaptureProcessingJobDto = z.infer<typeof captureProcessingJobDtoSchema>;
