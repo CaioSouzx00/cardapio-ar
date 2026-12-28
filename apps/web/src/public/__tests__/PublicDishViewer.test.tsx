@@ -19,6 +19,7 @@ function setArAvailable(viewer: ReturnType<typeof getViewer>, available: boolean
 describe("PublicDishViewer", () => {
   it("shows the GLB preview with fixed scale and launches AR only after the explicit button press", async () => {
     const activateAR = vi.fn();
+    const onArStarted = vi.fn();
     render(
       <PublicDishViewer
         modelUrl="https://cdn.example.com/dish.glb"
@@ -26,6 +27,7 @@ describe("PublicDishViewer", () => {
         selectionStartedAt={performance.now()}
         onVisible={vi.fn()}
         onFailure={vi.fn()}
+        onArStarted={onArStarted}
       />,
     );
 
@@ -41,11 +43,14 @@ describe("PublicDishViewer", () => {
     setArAvailable(viewer, true);
     const button = await screen.findByRole("button", { name: "Abrir na câmera" });
     expect(activateAR).not.toHaveBeenCalled();
+    expect(onArStarted).not.toHaveBeenCalled();
     fireEvent.click(button);
     expect(activateAR).toHaveBeenCalledOnce();
+    expect(onArStarted).toHaveBeenCalledOnce();
   });
 
   it("keeps the 3D preview available and explains when AR cannot be opened", async () => {
+    const onArUnavailable = vi.fn();
     render(
       <PublicDishViewer
         modelUrl="https://cdn.example.com/dish.glb"
@@ -53,6 +58,7 @@ describe("PublicDishViewer", () => {
         selectionStartedAt={performance.now()}
         onVisible={vi.fn()}
         onFailure={vi.fn()}
+        onArUnavailable={onArUnavailable}
       />,
     );
     const viewer = getViewer();
@@ -62,6 +68,7 @@ describe("PublicDishViewer", () => {
       "AR não está disponível neste aparelho. Você ainda pode girar o prato em 3D.",
     );
     expect(viewer).toBeTruthy();
+    expect(onArUnavailable).toHaveBeenCalledOnce();
     expect(
       (screen.getByRole("button", { name: "Abrir na câmera" }) as HTMLButtonElement).disabled,
     ).toBe(true);

@@ -6,7 +6,11 @@ import {
 } from "../shared/components/model-viewer-failure";
 import { ViewerErrorBoundary } from "../shared/components/ViewerErrorBoundary";
 import { DishPhotoZoomModal } from "./DishPhotoZoomModal";
-import { fetchPublicMenu } from "./public-menu-client";
+import {
+  createPublicMenuAnalyticsEvent,
+  fetchPublicMenu,
+  reportPublicMenuEvent,
+} from "./public-menu-client";
 import { usePublicDishPrefetch } from "./usePublicDishPrefetch";
 import { useViewerFallbackTelemetry } from "./useViewerFallbackTelemetry";
 import { recordMediaResource, recordViewerReady } from "../shared/telemetry";
@@ -110,10 +114,31 @@ export function PublicMenuView({ token }: { token: string }) {
     Readonly<Record<string, ViewerFailureInfo>>
   >({});
   const [retryCounts, setRetryCounts] = React.useState<Readonly<Record<string, number>>>({});
+  const openedMenuTokenRef = React.useRef<string | null>(null);
+  const currentTokenRef = React.useRef(token);
+  const viewedDishIdsRef = React.useRef<Set<string>>(new Set());
 
   const viewerSupported = React.useMemo(() => detectViewer3dSupport(), []);
   const reportFallback = useViewerFallbackTelemetry(token);
   const prefetchDish = usePublicDishPrefetch();
+  const reportEvent = React.useCallback(
+    (
+      eventName: "dish_viewed" | "view_3d_clicked" | "ar_started" | "ar_unavailable",
+      dishId: string,
+    ) => {
+      const event = createPublicMenuAnalyticsEvent(eventName, { dishId });
+      void reportPublicMenuEvent(token, event).catch(() => undefined);
+    },
+    [token],
+  );
+  const markDishViewed = React.useCallback(
+    (dishId: string) => {
+      if (viewedDishIdsRef.current.has(dishId)) return;
+      viewedDishIdsRef.current.add(dishId);
+      reportEvent("dish_viewed", dishId);
+    },
+    [reportEvent],
+  );
   const handleViewerVisible = React.useCallback((durationMs: number) => {
     if (typeof performance === "undefined" || !Number.isFinite(durationMs)) return;
     const metricName = "public-menu.selection-to-visible";
@@ -123,10 +148,26 @@ export function PublicMenuView({ token }: { token: string }) {
   }, []);
 
   React.useEffect(() => {
+    if (currentTokenRef.current === token) return;
+    currentTokenRef.current = token;
+    openedMenuTokenRef.current = null;
+    viewedDishIdsRef.current.clear();
+    setData(null);
+    setFailed(false);
+  }, [token]);
+
+  React.useEffect(() => {
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 8000);
     void fetchPublicMenu(token, controller.signal)
-      .then((payload) => setData(payload))
+      .then((payload) => {
+        setData(payload);
+        if (openedMenuTokenRef.current !== token) {
+          openedMenuTokenRef.current = token;
+          const event = createPublicMenuAnalyticsEvent("menu_opened");
+          void reportPublicMenuEvent(token, event).catch(() => undefined);
+        }
+      })
       .catch(() => {
         if (!controller.signal.aborted || controller.signal.reason !== "unmount") {
           setFailed(true);
@@ -149,7 +190,7 @@ export function PublicMenuView({ token }: { token: string }) {
   const handleViewerFailure = React.useCallback(
     (dishId: string, failure: ViewerFailureInfo) => {
       const attempt = retryCounts[dishId] ?? 0;
-      reportFallback(`${dishId}:${attempt}`, failure.category);
+      reportFallback(`${dishId}:${attempt}`, failure.category, dishId);
       setDishFailures((prev) => ({ ...prev, [dishId]: failure }));
     },
     [reportFallback, retryCounts],
@@ -251,7 +292,14 @@ export function PublicMenuView({ token }: { token: string }) {
                         src={d.coverImageUrl}
                         name={d.name}
                         eager={index === 0}
-                        onOpenZoom={d.coverImageUrl ? () => setZoomDish(d) : undefined}
+                        onOpenZoom={
+                          d.coverImageUrl
+                            ? () => {
+                                markDishViewed(d.id);
+                                setZoomDish(d);
+                              }
+                            : undefined
+                        }
                       />
                       <div>
                         <h3>{d.name}</h3>
@@ -262,7 +310,10 @@ export function PublicMenuView({ token }: { token: string }) {
                           <button
                             type="button"
                             className="secondary"
-                            onClick={() => setZoomDish(d)}
+                            onClick={() => {
+                              markDishViewed(d.id);
+                              setZoomDish(d);
+                            }}
                           >
                             Ver detalhes e foto
                           </button>
@@ -295,7 +346,11 @@ export function PublicMenuView({ token }: { token: string }) {
                               onClick={() => {
                                 prefetchDish(d);
                                 if (is3dOpen) setViewerSelection(null);
-                                else openDish3d(d.id);
+                                else {
+                                  markDishViewed(d.id);
+                                  reportEvent("view_3d_clicked", d.id);
+                                  openDish3d(d.id);
+                                }
                               }}
                             >
                               {is3dOpen ? "Fechar visualização 3D" : "Ver na mesa"}
@@ -377,6 +432,8 @@ export function PublicMenuView({ token }: { token: string }) {
                       selectionStartedAt={viewerSelection.startedAt}
                       onVisible={handleViewerVisible}
                       onFailure={(failure) => handleViewerFailure(selectedDish.id, failure)}
+                      onArStarted={() => reportEvent("ar_started", selectedDish.id)}
+                      onArUnavailable={() => reportEvent("ar_unavailable", selectedDish.id)}
                     />
                   </Suspense>
                 </ViewerErrorBoundary>

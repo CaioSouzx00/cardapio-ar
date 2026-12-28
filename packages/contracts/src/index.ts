@@ -8,3 +8,4 @@ export * from "./capture-dto.js";
 export * from "./capture-job/index.js";
 export * from "./model-artifact.js";
 export * from "./viewer-fallback.js";
+export * from "./public-menu-analytics.js";

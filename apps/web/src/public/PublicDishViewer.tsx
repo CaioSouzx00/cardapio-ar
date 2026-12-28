@@ -17,6 +17,8 @@ type PublicDishViewerProps = {
   selectionStartedAt: number;
   onVisible: (durationMs: number) => void;
   onFailure: (failure: ViewerFailureInfo) => void;
+  onArStarted?: () => void;
+  onArUnavailable?: () => void;
 };
 
 type ArExperienceState = "loading" | "available" | "launching" | "unavailable" | "cancelled";
@@ -27,18 +29,23 @@ export function PublicDishViewer({
   selectionStartedAt,
   onVisible,
   onFailure,
+  onArStarted = () => undefined,
+  onArUnavailable = () => undefined,
 }: PublicDishViewerProps) {
   const viewerRef = React.useRef<ModelViewerElement | null>(null);
   const experienceRef = React.useRef<ArExperienceState>("loading");
   const selectionStartedAtRef = React.useRef(selectionStartedAt);
   const onVisibleRef = React.useRef(onVisible);
   const onFailureRef = React.useRef(onFailure);
+  const onArUnavailableRef = React.useRef(onArUnavailable);
+  const arUnavailableReportedRef = React.useRef(false);
   const [modelReady, setModelReady] = React.useState(false);
   const [arState, setArState] = React.useState<ArExperienceState>("loading");
 
   React.useEffect(() => {
     onFailureRef.current = onFailure;
-  }, [onFailure]);
+    onArUnavailableRef.current = onArUnavailable;
+  }, [onArUnavailable, onFailure]);
 
   React.useEffect(() => {
     selectionStartedAtRef.current = selectionStartedAt;
@@ -49,7 +56,14 @@ export function PublicDishViewer({
     setModelReady(false);
     experienceRef.current = "loading";
     setArState("loading");
+    arUnavailableReportedRef.current = false;
   }, [modelUrl]);
+
+  const reportArUnavailable = React.useCallback(() => {
+    if (arUnavailableReportedRef.current) return;
+    arUnavailableReportedRef.current = true;
+    onArUnavailableRef.current();
+  }, []);
 
   React.useEffect(() => {
     const viewer = viewerRef.current;
@@ -62,6 +76,7 @@ export function PublicDishViewer({
     const handleLoad = () => {
       setModelReady(true);
       setExperienceState(viewer.canActivateAR ? "available" : "unavailable");
+      if (!viewer.canActivateAR) reportArUnavailable();
       recordMediaResource(modelUrl, "glb");
       onVisibleRef.current(Math.max(0, performance.now() - selectionStartedAtRef.current));
     };
@@ -71,7 +86,10 @@ export function PublicDishViewer({
     };
     const handleArStatus = (event: Event) => {
       const status = (event as CustomEvent<{ status?: string }>).detail?.status;
-      if (status === "failed") setExperienceState("unavailable");
+      if (status === "failed") {
+        setExperienceState("unavailable");
+        reportArUnavailable();
+      }
       if (status === "presenting") setExperienceState("available");
       if (status === "not-presenting" && experienceRef.current === "launching") {
         setExperienceState("cancelled");
@@ -86,16 +104,18 @@ export function PublicDishViewer({
       viewer.removeEventListener("error", handleError);
       viewer.removeEventListener("ar-status", handleArStatus);
     };
-  }, [modelUrl]);
+  }, [modelUrl, reportArUnavailable]);
 
   function launchAr(): void {
     const viewer = viewerRef.current;
     if (!viewer?.canActivateAR) {
       experienceRef.current = "unavailable";
       setArState("unavailable");
+      reportArUnavailable();
       return;
     }
 
+    onArStarted();
     experienceRef.current = "launching";
     setArState("launching");
     try {
@@ -103,6 +123,7 @@ export function PublicDishViewer({
     } catch {
       experienceRef.current = "unavailable";
       setArState("unavailable");
+      reportArUnavailable();
     }
   }
 

@@ -7,7 +7,7 @@ Monorepo em TypeScript para cardápio digital de restaurantes com preparação p
 - **Autenticação administrativa (`apps/api` + `apps/web`)**: login por e-mail, senha (`scrypt`) e TOTP de 6 dígitos (RFC 6238), sessões opacas com hash SHA-256 no PostgreSQL, cookie `HttpOnly` (`SameSite=Lax`, prefixo `__Host-` e `Secure` em produção), validação de `Origin` contra CSRF e rate limiting por conta/IP.
 - **Gestão de pratos (`/admin`)**: criação, listagem, edição e desativação lógica de pratos com categoria, preço em centavos, descrição e imagem de capa.
 - **Mesas e QR Codes (`/admin`)**: cadastro de mesas, ativação/desativação, geração de QR Code para download/impressão e rotação do token público.
-- **Cardápio público (`/menu/:token` e `GET /dishes`)**: exibição rápida de pratos ativos agrupados por categoria, com cache HTTP/ETag em `GET /public/tables/:token`, foto 2D ampliável com zoom e informações completas do prato como caminho primário suportado (Safari iOS e Chrome Android), prévia 3D interativa com `<model-viewer>`, troca de prato no mesmo viewer e prefetch limitado por intenção/rede/memória. A entrada explícita em AR está disponível para pratos com foto de capa HTTPS válida e GLB publicado. Safari iOS abre Quick Look e Chrome Android tenta Scene Viewer; modelos sem AR compatível continuam disponíveis para inspeção 3D e a foto 2D permanece como fallback quando a prévia falha. Falhas 3D são agregadas em `POST /public/tables/:token/viewer-fallback`.
+- **Cardápio público (`/menu/:token` e `GET /dishes`)**: exibição rápida de pratos ativos agrupados por categoria, com cache HTTP/ETag em `GET /public/tables/:token`, foto 2D ampliável com zoom e informações completas do prato como caminho primário suportado (Safari iOS e Chrome Android), prévia 3D interativa com `<model-viewer>`, troca de prato no mesmo viewer e prefetch limitado por intenção/rede/memória. A entrada explícita em AR está disponível para pratos com foto de capa HTTPS válida e GLB publicado. Safari iOS abre Quick Look e Chrome Android tenta Scene Viewer; modelos sem AR compatível continuam disponíveis para inspeção 3D e a foto 2D permanece como fallback quando a prévia falha. Eventos públicos mínimos são enviados sem bloquear a interface e exportados como CSV autenticado no painel.
 - **Captura guiada de fotos 3D (`/admin/dishes/:id/capture`)**: fluxo mobile-first com checklist de preparo, câmera traseira guiada (`getUserMedia` + fallback de upload), rascunho local em `IndexedDB`, validação do protocolo `v1` no cliente e no servidor, remoção de metadados EXIF/GPS/XMP/COM e gravação fora de diretórios públicos.
 - **Worker assíncrono (`apps/worker` + `apps/photogrammetry-worker`)**: relay de Transactional Outbox (`capture_outbox_events`), fila Redis/BullMQ (`capture-processing`), consumidor idempotente com heartbeat, retry limitado com backoff exponencial + jitter, pipeline Python isolado de reconstrução/otimização GLB (Meshopt/KTX2 + `gltf-validator`), artefatos versionados imutáveis (`capture_model_artifacts`), consulta de status por prato/captura (`GET /admin/dishes/processing-status`, `GET /admin/dishes/:id/processing-status`, `GET /admin/dishes/:id/captures/:captureId/job`), atualização no painel com polling moderado/backoff e prévia 3D autenticada.
 - **Controle de qualidade, publicação versionada e auditoria (`/admin`)**: painel de revisão com viewer Three.js (rotação, zoom e reset), exibição de data, status, tamanho e resultado detalhado da validação técnica, bloqueio de GLB não validado, aprovação/publicação transacional e idempotente de versões imutáveis com rollback e despublicação, rejeição com solicitação de reprocessamento ou nova captura, invalidação do cache do cardápio público (`PublicMenuCache` + `menu_cache_version`/ETag) e trilha de auditoria append-only (`model_publication_audit_logs`).
@@ -19,7 +19,7 @@ Monorepo em TypeScript para cardápio digital de restaurantes com preparação p
 ├── .github/workflows/ci.yml      # Pipeline de CI (format:check, lint, typecheck, test, build)
 ├── apps/
 │   ├── api/                      # API Hono + PostgreSQL (pg)
-│   │   ├── migrations/           # Migrations SQL numeradas (001 a 010)
+│   │   ├── migrations/           # Migrations SQL numeradas (001 a 011)
 │   │   ├── scripts/              # Bootstrap inicial do administrador (bootstrap-admin.ts)
 │   │   └── src/
 │   │       ├── domain/           # Entidades, erros e interfaces de repositório
@@ -93,7 +93,7 @@ Antes de iniciar a API ou executar o bootstrap, gere e preencha no `.env`:
 docker compose --env-file .env -f infra/docker/docker-compose.yml up -d
 ```
 
-Aplique **todas as 10 migrations** na ordem (`001` a `010`):
+Aplique **todas as 11 migrations** na ordem (`001` a `011`):
 
 **Linux / macOS (com `psql` local e `.env` carregado):**
 
@@ -220,5 +220,7 @@ O relatório, os SLIs/janelas e o roteiro de execução em aparelhos físicos es
 - [ADR 0008 — Prévia 3D e posicionamento AR nativo no cardápio público](docs/adr/0008-public-model-viewer-native-ar.md)
 - [ADR 0009 — Troca rápida de prato e prefetch limitado](docs/adr/0009-public-dish-switch-prefetch.md)
 - [ADR 0010 — Telemetria de desempenho ponta a ponta com OpenTelemetry](docs/adr/0010-e2e-performance-observability.md)
+- [ADR 0011 — Analytics mínimos do cardápio público](docs/adr/0011-public-menu-analytics.md)
 - [Baseline de desempenho ponta a ponta](docs/performance/e2e-baseline.md)
+- Os eventos mínimos do cardápio e a exportação CSV autenticada estão descritos em [ADR 0011](docs/adr/0011-public-menu-analytics.md).
 - [Regras de engenharia para agentes (`GEMINI.md`)](GEMINI.md)

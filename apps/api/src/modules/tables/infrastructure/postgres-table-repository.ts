@@ -90,6 +90,7 @@ export class PostgresTableRepository implements TableRepository {
 
   async resolve(token: string) {
     const r = await this.pool.query<{
+      table_id: string;
       restaurant_id: string;
       restaurant_name: string;
       menu_cache_version: string | number;
@@ -112,7 +113,8 @@ export class PostgresTableRepository implements TableRepository {
       published_model_review_status: string | null;
     }>({
       name: "table_resolve_public_menu",
-      text: `SELECT r.id AS restaurant_id,
+      text: `SELECT t.id AS table_id,
+                    r.id AS restaurant_id,
                     r.name AS restaurant_name,
                     r.menu_cache_version,
                     t.name AS table_name,
@@ -154,6 +156,7 @@ export class PostgresTableRepository implements TableRepository {
     const version = `${first.version.toISOString()}:v${String(first.menu_cache_version)}`;
     if (first.id === null) {
       return {
+        tableId: first.table_id,
         restaurantId: first.restaurant_id,
         restaurantName: first.restaurant_name,
         tableName: first.table_name,
@@ -163,6 +166,7 @@ export class PostgresTableRepository implements TableRepository {
     }
 
     return {
+      tableId: first.table_id,
       restaurantId: first.restaurant_id,
       restaurantName: first.restaurant_name,
       tableName: first.table_name,

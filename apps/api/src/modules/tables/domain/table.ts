@@ -13,6 +13,7 @@ export type DiningTable = {
 };
 
 export type PublicMenuResolution = {
+  tableId: string;
   restaurantId: string;
   restaurantName: string;
   tableName: string;

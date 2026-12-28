@@ -40,6 +40,9 @@ import type { AppEnvironment } from "./shared/http/app-environment.js";
 import { createApiErrorHandler, mergeErrorStatusMaps } from "./shared/http/error-mapper.js";
 import type { Logger } from "./shared/logging/logger.js";
 import { createRequestTelemetry } from "./shared/http/request-telemetry.js";
+import type { PublicMenuAnalyticsRepository } from "./modules/analytics/domain/public-menu-analytics.js";
+import { PublicMenuAnalyticsUseCases } from "./modules/analytics/application/public-menu-analytics.js";
+import { createPublicMenuAnalyticsRoutes } from "./modules/analytics/http/public-menu-analytics-routes.js";
 
 export type AppDependencies = {
   config: {
@@ -56,6 +59,7 @@ export type AppDependencies = {
     captureRead: CaptureReadRepository;
     captureWrite: CaptureWriteRepository;
     modelPublication: ModelPublicationRepository;
+    publicMenuAnalytics: PublicMenuAnalyticsRepository;
   };
   storage: {
     photos: PhotoStorage;
@@ -116,6 +120,9 @@ export function createApp(deps: AppDependencies) {
     deps.outboxDispatcher,
     deps.logger,
   );
+  const publicMenuAnalytics = new PublicMenuAnalyticsUseCases(
+    deps.repositories.publicMenuAnalytics,
+  );
 
   const healthRoutes = createHealthRoutes(deps.readiness);
   const publicDishRoutes = createPublicDishRoutes(dishes, deps.config.publicRestaurantId);
@@ -136,6 +143,11 @@ export function createApp(deps: AppDependencies) {
   const dishRoutes = createDishRoutes(dishes, requireSession);
   const captureRoutes = createCaptureRoutes(captureRead, captureWrite, requireSession, deps.logger);
   const modelRoutes = createModelRoutes(modelPublication, requireSession);
+  const publicMenuAnalyticsRoutes = createPublicMenuAnalyticsRoutes(
+    publicMenuAnalytics,
+    (token) => tables.resolvePublicAnalyticsContext(token),
+    requireSession,
+  );
 
   return app
     .route("/", healthRoutes)
@@ -143,6 +155,7 @@ export function createApp(deps: AppDependencies) {
     .route("/", authRoutes)
     .route("/", tableRoutes)
     .route("/", modelRoutes)
+    .route("/", publicMenuAnalyticsRoutes)
     .route("/", captureRoutes)
     .route("/", dishRoutes);
 }

@@ -96,6 +96,18 @@ button.secondary {
   color: #17231d;
   border: 1px solid #c6d4ca;
 }
+.analytics-export-link {
+  align-items: center;
+  background: #edf2ee;
+  border: 1px solid #c6d4ca;
+  border-radius: 0.55rem;
+  color: #17231d;
+  display: inline-flex;
+  font-weight: 700;
+  min-height: 44px;
+  padding: 0.75rem 1rem;
+  text-decoration: none;
+}
 button.danger {
   background: #a12222;
   color: #fff;
