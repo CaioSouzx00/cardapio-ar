@@ -195,11 +195,35 @@ afterEach(() => {
 });
 
 describe("PublicMenuView 2D primary fallback, zoom dialog, and aggregated failure telemetry", () => {
+  it("does not mount an AR viewer on menu open and explains camera access only after explicit intent", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          restaurantName: "Restaurante Piloto",
+          tableName: "04",
+          dishes: makeSampleDishes(),
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    render(<PublicMenuView token={TOKEN} />);
+    await waitFor(() => expect(screen.getByText("Prato com 3D")).toBeTruthy());
+
+    expect(document.querySelector("model-viewer")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Ver na mesa" }));
+
+    expect(await screen.findByText(/posicionar o prato na mesa/)).toBeTruthy();
+    expect(document.querySelector("model-viewer")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Preparando experiência de AR…" })).toBeTruthy();
+    expect(screen.getByText("Prato Apenas 2D")).toBeTruthy();
+  });
+
   it.each([
     ["Safari iOS", SAFARI_IOS_UA],
     ["Chrome Android", CHROME_ANDROID_UA],
   ])(
-    "disables 3D action with clear reason and preserves 2D photo, zoom, name, and price when %s lacks WebGL support",
+    "keeps native AR available after explicit intent and preserves 2D photo, zoom, name, and price when %s lacks WebGL support",
     async (_platform, userAgent) => {
       setNavigatorEnvironment({ userAgent, onLine: true, webglSupported: false });
       const dishes = makeSampleDishes();
@@ -229,12 +253,9 @@ describe("PublicMenuView 2D primary fallback, zoom dialog, and aggregated failur
       expect(screen.getByText("Prato Sem Foto")).toBeTruthy();
       expect(screen.getByLabelText("Foto indisponível: Prato Sem Foto")).toBeTruthy();
 
-      // 3D button on published dish is disabled with clear explanation
-      const view3dButton = screen.getByRole("button", { name: "Ver em 3D" }) as HTMLButtonElement;
-      expect(view3dButton.disabled).toBe(true);
-      expect(
-        screen.getByText("Visualização 3D não suportada neste navegador ou aparelho."),
-      ).toBeTruthy();
+      // Native AR can still be attempted after the explicit action even without WebGL.
+      const arButton = screen.getByRole("button", { name: "Ver na mesa" }) as HTMLButtonElement;
+      expect(arButton.disabled).toBe(false);
 
       // 2D-only dish disables 3D action and explains model unavailability
       const unavailableButtons = screen.getAllByRole("button", {
@@ -357,7 +378,7 @@ describe("PublicMenuView 2D primary fallback, zoom dialog, and aggregated failur
       render(<PublicMenuView token={TOKEN} />);
       await waitFor(() => expect(screen.getByText("Prato com 3D")).toBeTruthy());
 
-      fireEvent.click(screen.getByRole("button", { name: "Ver em 3D" }));
+      fireEvent.click(screen.getByRole("button", { name: "Ver na mesa" }));
 
       const fallbackRegion = await screen.findByRole("region", {
         name: "Visualização 2D de Prato com 3D",
@@ -379,7 +400,7 @@ describe("PublicMenuView 2D primary fallback, zoom dialog, and aggregated failur
       expect(screen.queryByRole("region", { name: "Visualização 2D de Prato com 3D" })).toBeNull();
 
       const view3dAfterClose = screen.getByRole("button", {
-        name: "Ver em 3D",
+        name: permanent ? "Ver em 3D" : "Ver na mesa",
       }) as HTMLButtonElement;
       expect(view3dAfterClose.disabled).toBe(permanent);
 
@@ -429,7 +450,7 @@ describe("PublicMenuView 2D primary fallback, zoom dialog, and aggregated failur
 
     // Customer loses connectivity inside restaurant before tapping 3D
     setNavigatorEnvironment({ onLine: false, webglSupported: true });
-    fireEvent.click(screen.getByRole("button", { name: "Ver em 3D" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ver na mesa" }));
 
     const fallbackRegion = await screen.findByRole("region", {
       name: "Visualização 2D de Prato com 3D",

@@ -12,6 +12,7 @@
   "dependencies": {
     "@cardapio/api": "workspace:*",
     "@cardapio/contracts": "workspace:*",
+    "@google/model-viewer": "^4.4.0",
     "hono": "^4.7.11",
     "qrcode": "^1.5.4",
     "react": "^19.1.0",
