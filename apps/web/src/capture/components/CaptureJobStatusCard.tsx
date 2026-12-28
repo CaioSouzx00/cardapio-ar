@@ -2,7 +2,9 @@ import React, { Suspense } from "react";
 import type { CaptureProcessingJobDto, CaptureProcessingStatus } from "@cardapio/contracts";
 
 const ModelPreviewViewer = React.lazy(() =>
-  import("./ModelPreviewViewer").then((module) => ({ default: module.ModelPreviewViewer })),
+  import("../../shared/components/ModelPreviewViewer").then((module) => ({
+    default: module.ModelPreviewViewer,
+  })),
 );
 
 const STATUS_LABELS: Record<CaptureProcessingStatus, string> = {

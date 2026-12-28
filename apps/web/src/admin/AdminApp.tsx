@@ -11,7 +11,7 @@ import {
   type ModelRejectionNextAction,
   type TableDto,
 } from "@cardapio/contracts";
-import { useModeratePolling } from "../capture/hooks/useModeratePolling";
+import { useModeratePolling } from "../shared/hooks/useModeratePolling";
 import {
   CaptureApiError,
   getDishModels,
@@ -21,8 +21,8 @@ import {
   reprocessCapture,
   unpublishDishModel,
 } from "../capture/services/capture-client";
-import { DishAdminView } from "./DishAdminView";
-import { LoginView } from "./LoginView";
+import { DishAdminView } from "./dishes/DishAdminView";
+import { LoginView } from "./auth/LoginView";
 
 const DishCaptureFlow = React.lazy(() =>
   import("../capture/DishCaptureFlow").then((module) => ({ default: module.DishCaptureFlow })),

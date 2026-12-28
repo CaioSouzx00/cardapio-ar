@@ -12,9 +12,9 @@ import {
 import {
   formatProcessingDuration,
   formatProcessingTimestamp,
-} from "../capture/components/CaptureJobStatusCard";
+} from "../../capture/components/CaptureJobStatusCard";
 import { ModelReviewPanel } from "./ModelReviewPanel";
-import { TableAdminSection } from "./TableAdminSection";
+import { TableAdminSection } from "../tables/TableAdminSection";
 
 const categoryNames: Record<DishCategory, string> = {
   entrada: "Entrada",

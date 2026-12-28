@@ -7,8 +7,8 @@ import {
   makeModelArtifactDto,
   makeProcessingJobDto,
 } from "../../capture/__tests__/test-fixtures";
-import { computePollDelayMs, useModeratePolling } from "../../capture/hooks/useModeratePolling";
-import { DishAdminView } from "../DishAdminView";
+import { computePollDelayMs, useModeratePolling } from "../../shared/hooks/useModeratePolling";
+import { DishAdminView } from "../dishes/DishAdminView";
 
 afterEach(() => {
   cleanup();

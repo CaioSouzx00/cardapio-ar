@@ -2,7 +2,7 @@ import React, { Suspense } from "react";
 import type { DishCategory, PublicDishDto } from "@cardapio/contracts";
 
 const ModelPreviewViewer = React.lazy(() =>
-  import("../capture/components/ModelPreviewViewer").then((module) => ({
+  import("../shared/components/ModelPreviewViewer").then((module) => ({
     default: module.ModelPreviewViewer,
   })),
 );

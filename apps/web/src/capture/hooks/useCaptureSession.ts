@@ -16,7 +16,7 @@ import { describeSlot, nextPendingSlotKey } from "../services/capture-helpers";
 import { submitCaptureToServer } from "../services/capture-submitter";
 import type { CaptureDraftStore, LocalDraftPhoto } from "../services/draft-storage";
 import { useCaptureDraft } from "./useCaptureDraft";
-import { useModeratePolling } from "./useModeratePolling";
+import { useModeratePolling } from "../../shared/hooks/useModeratePolling";
 
 export type FlowStep = "prep" | "camera" | "review" | "submitted";
 export type { CaptureClientApi } from "../services/capture-client";
