@@ -20,6 +20,7 @@ import type {
   ModelValidationStatus,
   PipelineConfigSnapshot,
 } from "@cardapio/contracts";
+import { DomainError } from "../shared/errors/domain-error.js";
 
 export type DishCapturePhoto = {
   id: string;
@@ -261,24 +262,27 @@ export interface ModelArtifactStorage {
   read(storageKey: string): Promise<Buffer | null>;
 }
 
-export class CaptureDomainError extends Error {
+export type CaptureDomainErrorCode =
+  | "dish_not_found"
+  | "capture_not_found"
+  | "capture_locked"
+  | "capture_not_submitted"
+  | "processing_in_progress"
+  | "capture_incomplete"
+  | "invalid_image"
+  | "insufficient_resolution"
+  | "photo_too_large"
+  | "slot_limit_exceeded"
+  | "slot_mismatch";
+
+export class CaptureDomainError extends DomainError {
+  declare readonly code: CaptureDomainErrorCode;
+
   constructor(
-    public readonly code:
-      | "dish_not_found"
-      | "capture_not_found"
-      | "capture_locked"
-      | "capture_not_submitted"
-      | "processing_in_progress"
-      | "capture_incomplete"
-      | "invalid_image"
-      | "insufficient_resolution"
-      | "photo_too_large"
-      | "slot_limit_exceeded"
-      | "slot_mismatch",
+    code: CaptureDomainErrorCode,
     message: string,
-    public readonly validation?: CaptureValidationResult,
+    public readonly validation?: CaptureValidationResult | undefined,
   ) {
-    super(message);
-    this.name = "CaptureDomainError";
+    super(code, message, validation ? { validation } : undefined);
   }
 }

@@ -6,7 +6,7 @@ import type { MenuCacheInvalidator } from "../domain/model-publication.js";
 export class DishUseCases {
   constructor(
     private readonly repository: DishRepository,
-    private readonly menuCacheInvalidator?: MenuCacheInvalidator,
+    private readonly menuCacheInvalidator: MenuCacheInvalidator,
   ) {}
 
   list(restaurantId: string, activeOnly: boolean, category?: DishCategory) {
@@ -19,14 +19,14 @@ export class DishUseCases {
 
   async create(restaurantId: string, input: DishInput) {
     const created = await this.repository.create(restaurantId, normalizeDishInput(input));
-    await this.menuCacheInvalidator?.invalidateRestaurantMenu(restaurantId);
+    await this.menuCacheInvalidator.invalidateRestaurantMenu(restaurantId);
     return created;
   }
 
   async update(restaurantId: string, id: string, input: DishInput) {
     const updated = await this.repository.update(restaurantId, id, normalizeDishInput(input));
     if (updated) {
-      await this.menuCacheInvalidator?.invalidateRestaurantMenu(restaurantId);
+      await this.menuCacheInvalidator.invalidateRestaurantMenu(restaurantId);
     }
     return updated;
   }
@@ -34,7 +34,7 @@ export class DishUseCases {
   async deactivate(restaurantId: string, id: string) {
     const outcome = await this.repository.deactivate(restaurantId, id);
     if (outcome === "deactivated") {
-      await this.menuCacheInvalidator?.invalidateRestaurantMenu(restaurantId);
+      await this.menuCacheInvalidator.invalidateRestaurantMenu(restaurantId);
     }
     return outcome;
   }

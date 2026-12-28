@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
 import type { AuthenticatedSession, AuthRepository, AdminUser } from "../domain/auth.js";
+import type { CaptureRepository } from "../domain/capture.js";
 import type { Dish, DishRepository } from "../domain/dish.js";
+import type { ModelPublicationRepository } from "../domain/model-publication.js";
 import type { TableRepository } from "../domain/table.js";
 import { createApp } from "../app.js";
+import { parseApiConfig } from "../config.js";
+import { PublicMenuCache } from "../infrastructure/public-menu-cache.js";
 import { hashPassword } from "../application/password.js";
 import {
   decryptTotpSecret,
@@ -11,6 +15,9 @@ import {
   matchingTotpStep,
   totpCodeAtStep,
 } from "../application/totp.js";
+import { DomainError } from "../shared/errors/domain-error.js";
+import { mergeErrorStatusMaps } from "../shared/http/error-mapper.js";
+import { createJsonLogger, noopLogger, type Logger } from "../shared/logging/logger.js";
 
 const ORIGIN = "http://localhost:5173";
 const RESTAURANT_ID = "pilot-restaurant-configured-on-server";
@@ -83,13 +90,155 @@ class FakeRepository implements AuthRepository {
   }
 }
 
-function appFor(repository: FakeRepository, secureCookies = false) {
-  return createApp(repository, {
-    publicAppOrigin: ORIGIN,
-    secureCookies,
-    authEncryptionKey: AUTH_KEY,
-    trustProxy: false,
+function stubDishRepo(): DishRepository {
+  return {
+    async list() {
+      return [];
+    },
+    async findById() {
+      return null;
+    },
+    async create() {
+      throw new Error("not implemented");
+    },
+    async update() {
+      return null;
+    },
+    async deactivate() {
+      return "not_found";
+    },
+  };
+}
+
+function stubTableRepo(): TableRepository {
+  return {
+    async list() {
+      return [];
+    },
+    async create() {
+      throw new Error("not implemented");
+    },
+    async setActive() {
+      return null;
+    },
+    async rotateToken() {
+      return null;
+    },
+    async resolve() {
+      return null;
+    },
+    async resolveModel() {
+      return null;
+    },
+  };
+}
+
+function stubCaptureRepo(): CaptureRepository {
+  return {
+    async dishExists() {
+      return false;
+    },
+    async listByDish() {
+      return [];
+    },
+    async listDishProcessingStatuses() {
+      return [];
+    },
+    async findDishProcessingStatus() {
+      return null;
+    },
+    async findById() {
+      return null;
+    },
+    async findProcessingJob() {
+      return null;
+    },
+    async findModelArtifact() {
+      return null;
+    },
+    async createOrResumeDraft() {
+      return null;
+    },
+    async upsertDraftPhoto() {
+      return { kind: "not_found" };
+    },
+    async deleteDraftPhoto() {
+      return { kind: "not_found" };
+    },
+    async submitCapture() {
+      return { kind: "not_found" };
+    },
+    async reprocessCapture() {
+      return { kind: "not_found" };
+    },
+    async findPhoto() {
+      return null;
+    },
+  };
+}
+
+function stubModelPublicationRepo(): ModelPublicationRepository {
+  return {
+    async getDishModelOverview() {
+      return null;
+    },
+    async findArtifactById() {
+      return null;
+    },
+    async publishArtifact() {
+      return { kind: "not_found" };
+    },
+    async unpublishDishModel() {
+      return { kind: "not_found" };
+    },
+    async rejectArtifact() {
+      return { kind: "not_found" };
+    },
+  };
+}
+
+function buildTestApp(options: {
+  repository: AuthRepository;
+  secureCookies?: boolean;
+  dishes?: DishRepository;
+  tables?: TableRepository;
+  readiness?: {
+    checkDatabase: () => Promise<boolean>;
+    checkRedis: (() => Promise<boolean>) | null;
+  };
+  logger?: Logger;
+}) {
+  return createApp({
+    config: {
+      publicAppOrigin: ORIGIN,
+      publicRestaurantId: RESTAURANT_ID,
+      secureCookies: options.secureCookies ?? false,
+      authEncryptionKey: AUTH_KEY,
+      trustProxy: false,
+    },
+    repositories: {
+      auth: options.repository,
+      dishes: options.dishes ?? stubDishRepo(),
+      tables: options.tables ?? stubTableRepo(),
+      captures: stubCaptureRepo(),
+      modelPublication: stubModelPublicationRepo(),
+    },
+    storage: {
+      photos: { save: async () => {}, read: async () => null, remove: async () => {} },
+      models: { read: async () => null },
+    },
+    publicMenuCache: new PublicMenuCache(),
+    outboxDispatcher: null,
+    readiness: options.readiness ?? {
+      checkDatabase: async () => true,
+      checkRedis: null,
+    },
+    logger: options.logger ?? noopLogger,
   });
+}
+
+function appFor(repository: FakeRepository, secureCookies = false) {
+  return buildTestApp({ repository, secureCookies });
 }
 
 function loginBody(email: string, password: string, step = Math.floor(Date.now() / 30_000)) {
@@ -260,6 +409,9 @@ describe("admin authentication", () => {
       async rotateToken() {
         return null;
       },
+      async resolveModel() {
+        return null;
+      },
       async resolve(candidate) {
         if (candidate !== token) return null;
         return {
@@ -280,17 +432,10 @@ describe("admin authentication", () => {
       },
     };
 
-    const app = createApp(
-      new FakeRepository(),
-      {
-        publicAppOrigin: ORIGIN,
-        secureCookies: false,
-        authEncryptionKey: AUTH_KEY,
-        trustProxy: false,
-      },
-      undefined,
-      tableRepo,
-    );
+    const app = buildTestApp({
+      repository: new FakeRepository(),
+      tables: tableRepo,
+    });
 
     const first = await app.request(`/public/tables/${token}`, {
       headers: { "Accept-Encoding": "gzip" },
@@ -355,20 +500,17 @@ describe("admin authentication", () => {
       async resolve() {
         return null;
       },
+      async resolveModel() {
+        return null;
+      },
     };
 
     const authRepo = new FakeRepository();
-    const app = createApp(
-      authRepo,
-      {
-        publicAppOrigin: ORIGIN,
-        secureCookies: false,
-        authEncryptionKey: AUTH_KEY,
-        trustProxy: false,
-      },
-      dishRepo,
-      tableRepo,
-    );
+    const app = buildTestApp({
+      repository: authRepo,
+      dishes: dishRepo,
+      tables: tableRepo,
+    });
 
     const login = await app.request("/auth/login", {
       method: "POST",
@@ -447,19 +589,15 @@ describe("admin authentication", () => {
       async resolve() {
         return null;
       },
+      async resolveModel() {
+        return null;
+      },
     };
 
-    const app = createApp(
-      new FakeRepository(),
-      {
-        publicAppOrigin: ORIGIN,
-        secureCookies: false,
-        authEncryptionKey: AUTH_KEY,
-        trustProxy: false,
-      },
-      undefined,
-      tableRepo,
-    );
+    const app = buildTestApp({
+      repository: new FakeRepository(),
+      tables: tableRepo,
+    });
 
     const login = await app.request("/auth/login", {
       method: "POST",
@@ -527,17 +665,10 @@ describe("admin authentication", () => {
       },
     };
 
-    const app = createApp(
-      new FakeRepository(),
-      {
-        publicAppOrigin: ORIGIN,
-        publicRestaurantId: RESTAURANT_ID,
-        secureCookies: false,
-        authEncryptionKey: AUTH_KEY,
-        trustProxy: false,
-      },
-      dishRepo,
-    );
+    const app = buildTestApp({
+      repository: new FakeRepository(),
+      dishes: dishRepo,
+    });
 
     const dishesRes = await app.request("/dishes");
     assert.equal(dishesRes.status, 200);
@@ -565,8 +696,142 @@ describe("admin authentication", () => {
     assert.equal(liveRes.status, 200);
     assert.deepEqual(await liveRes.json(), { status: "ok" });
 
-    // /health/ready currently lives inline in index.ts outside createApp()
     const readyRes = await app.request("/health/ready");
-    assert.equal(readyRes.status, 404);
+    assert.equal(readyRes.status, 200);
+    assert.deepEqual(await readyRes.json(), {
+      status: "ok",
+      checks: { database: "ok", redis: "not_configured" },
+    });
+
+    const degradedApp = buildTestApp({
+      repository: new FakeRepository(),
+      readiness: {
+        checkDatabase: async () => {
+          throw new Error("db down");
+        },
+        checkRedis: async () => false,
+      },
+    });
+    const degradedRes = await degradedApp.request("/health/ready");
+    assert.equal(degradedRes.status, 503);
+    assert.deepEqual(await degradedRes.json(), {
+      status: "unavailable",
+      checks: { database: "error", redis: "error" },
+    });
+  });
+
+  it("parses and clamps API config immutably with Zod", () => {
+    const authKeyB64 = AUTH_KEY.toString("base64");
+    const cfg = parseApiConfig({
+      DATABASE_URL: "postgresql://user:pass@localhost:5432/db",
+      PILOT_RESTAURANT_ID: RESTAURANT_ID,
+      AUTH_ENCRYPTION_KEY: authKeyB64,
+      PG_POOL_MAX: "99",
+    });
+    assert.equal(Object.isFrozen(cfg), true);
+    assert.equal(cfg.publicAppOrigin, "http://localhost:5173");
+    assert.equal(cfg.poolMax, 20);
+    assert.equal(cfg.port, 3000);
+    assert.equal(cfg.redisUrl, null);
+    assert.equal(cfg.secureCookies, false);
+
+    const minClamped = parseApiConfig({
+      DATABASE_URL: "postgresql://user:pass@localhost:5432/db",
+      PILOT_RESTAURANT_ID: RESTAURANT_ID,
+      AUTH_ENCRYPTION_KEY: authKeyB64,
+      PG_POOL_MAX: "1",
+      REDIS_URL: "  redis://localhost:6379  ",
+      NODE_ENV: "production",
+      TRUST_PROXY: "true",
+      API_PORT: "4000",
+    });
+    assert.equal(minClamped.poolMax, 2);
+    assert.equal(minClamped.redisUrl, "redis://localhost:6379");
+    assert.equal(minClamped.secureCookies, true);
+    assert.equal(minClamped.trustProxy, true);
+    assert.equal(minClamped.port, 4000);
+
+    assert.throws(() => parseApiConfig({ PILOT_RESTAURANT_ID: RESTAURANT_ID }), /DATABASE_URL/);
+    assert.throws(
+      () =>
+        parseApiConfig({
+          DATABASE_URL: "postgresql://localhost/db",
+          PILOT_RESTAURANT_ID: RESTAURANT_ID,
+          AUTH_ENCRYPTION_KEY: authKeyB64,
+          API_PORT: "not-a-port",
+        }),
+      /API_PORT/,
+    );
+  });
+
+  it("maps registered domain errors without importing domain modules and redacts logger fields", async () => {
+    const infoLines: string[] = [];
+    const errorLines: string[] = [];
+    const originalInfo = console.info;
+    const originalError = console.error;
+    console.info = (msg: unknown) => {
+      infoLines.push(String(msg));
+    };
+    console.error = (msg: unknown) => {
+      errorLines.push(String(msg));
+    };
+
+    try {
+      const logger = createJsonLogger();
+      logger.info("auth.login_succeeded", {
+        userId: "u-1",
+        password: "secret-password",
+        token: "secret-token",
+      });
+      assert.deepEqual(JSON.parse(infoLines[0]!), {
+        event: "auth.login_succeeded",
+        userId: "u-1",
+        password: "[REDACTED]",
+        token: "[REDACTED]",
+      });
+
+      let throwPlainError = false;
+      const app = buildTestApp({
+        repository: new FakeRepository(),
+        logger,
+        dishes: {
+          async list() {
+            if (throwPlainError) {
+              throw new TypeError("unexpected internal crash");
+            }
+            throw new DomainError("dish_conflict", "conflict", { dishId: "d-1" });
+          },
+          async findById() {
+            return null;
+          },
+          async create() {
+            throw new Error("boom");
+          },
+          async update() {
+            return null;
+          },
+          async deactivate() {
+            return "not_found";
+          },
+        },
+      });
+      const conflictRes = await app.request("/dishes");
+      assert.equal(conflictRes.status, 409);
+      assert.deepEqual(await conflictRes.json(), { error: "dish_conflict", dishId: "d-1" });
+
+      throwPlainError = true;
+      const unhandledRes = await app.request("/dishes");
+      assert.equal(unhandledRes.status, 500);
+      assert.deepEqual(await unhandledRes.json(), { error: "internal_error" });
+      assert.deepEqual(JSON.parse(errorLines[0]!), {
+        event: "api.request_failed",
+        errorType: "TypeError",
+      });
+
+      assert.throws(() => mergeErrorStatusMaps({ dish_conflict: 409 }, { dish_conflict: 422 }));
+    } finally {
+      console.info = originalInfo;
+      console.error = originalError;
+    }
   });
 });

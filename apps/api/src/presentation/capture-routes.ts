@@ -1,6 +1,7 @@
 import { bodyLimit } from "hono/body-limit";
 import { Hono } from "hono";
 import type { Context, MiddlewareHandler } from "hono";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
 import {
   CAPTURE_PROTOCOL_RULES,
   capturePhotoMetadataSchema,
@@ -11,12 +12,27 @@ import {
 } from "@cardapio/contracts";
 import type { CaptureUseCases } from "../application/captures.js";
 import { CaptureDomainError } from "../domain/capture.js";
+import type { Logger } from "../shared/logging/logger.js";
 import {
   toCaptureProcessingJobDto,
   toCaptureSessionDto,
   toDishProcessingStatusDto,
 } from "./capture-mapper.js";
 import { parseJsonSafely, type AppEnvironment } from "./http-guards.js";
+
+export const CAPTURE_ERROR_STATUS = {
+  dish_not_found: 404,
+  capture_not_found: 404,
+  capture_locked: 409,
+  capture_not_submitted: 409,
+  processing_in_progress: 409,
+  slot_limit_exceeded: 409,
+  capture_incomplete: 422,
+  insufficient_resolution: 422,
+  invalid_image: 400,
+  slot_mismatch: 400,
+  photo_too_large: 413,
+} as const satisfies Record<CaptureDomainError["code"], ContentfulStatusCode>;
 
 function parseUuid(c: Context<AppEnvironment>, name: string): string | null {
   const parsed = uuidParamSchema.safeParse(c.req.param(name));
@@ -55,38 +71,33 @@ async function parseMultipartUpload(
 }
 
 export function createCaptureRoutes(
-  captures: CaptureUseCases | null,
+  captures: CaptureUseCases,
   requireSession: MiddlewareHandler<AppEnvironment>,
+  logger: Logger,
 ) {
   return new Hono<AppEnvironment>()
     .get("/admin/dishes/processing-status", requireSession, async (c) => {
-      if (!captures) return c.json({ error: "not_found" }, 404);
       const list = await captures.listDishProcessingStatuses(c.get("session").restaurantId);
       return c.json(list.map(toDishProcessingStatusDto));
     })
     .get("/admin/dishes/:id/processing-status", requireSession, async (c) => {
-      if (!captures) return c.json({ error: "not_found" }, 404);
       const dishId = parseUuid(c, "id");
       if (!dishId) return c.json({ error: "invalid_request" }, 400);
       const session = c.get("session");
       const status = await captures.getDishProcessingStatus(session.restaurantId, dishId);
       if (!status) return c.json({ error: "dish_not_found" }, 404);
       if (status.processingJob) {
-        console.info(
-          JSON.stringify({
-            event: "capture.dish_status_queried",
-            restaurantId: session.restaurantId,
-            dishId,
-            captureId: status.latestCaptureId,
-            jobId: status.processingJob.id,
-            status: status.processingJob.status,
-          }),
-        );
+        logger.info("capture.dish_status_queried", {
+          restaurantId: session.restaurantId,
+          dishId,
+          captureId: status.latestCaptureId,
+          jobId: status.processingJob.id,
+          status: status.processingJob.status,
+        });
       }
       return c.json(toDishProcessingStatusDto(status));
     })
     .get("/admin/dishes/:id/captures", requireSession, async (c) => {
-      if (!captures) return c.json({ error: "not_found" }, 404);
       const dishId = parseUuid(c, "id");
       if (!dishId) return c.json({ error: "invalid_request" }, 400);
       const list = await captures.listByDish(c.get("session").restaurantId, dishId);
@@ -95,7 +106,6 @@ export function createCaptureRoutes(
         : c.json({ error: "dish_not_found" }, 404);
     })
     .post("/admin/dishes/:id/captures", requireSession, async (c) => {
-      if (!captures) return c.json({ error: "not_found" }, 404);
       const dishId = parseUuid(c, "id");
       if (!dishId) return c.json({ error: "invalid_request" }, 400);
       const rawText = await c.req.text();
@@ -109,15 +119,12 @@ export function createCaptureRoutes(
         dishId,
         session.userId,
       );
-      console.info(
-        JSON.stringify({
-          event: "capture.draft_ready",
-          restaurantId: session.restaurantId,
-          dishId,
-          captureId: capture.id,
-          photoCount: capture.photos.length,
-        }),
-      );
+      logger.info("capture.draft_ready", {
+        restaurantId: session.restaurantId,
+        dishId,
+        captureId: capture.id,
+        photoCount: capture.photos.length,
+      });
       return c.json(toCaptureSessionDto(capture), 201);
     })
     .put(
@@ -128,7 +135,6 @@ export function createCaptureRoutes(
         onError: (c) => c.json({ error: "photo_too_large" }, 413),
       }),
       async (c) => {
-        if (!captures) return c.json({ error: "not_found" }, 404);
         const dishId = parseUuid(c, "id");
         const captureId = parseUuid(c, "captureId");
         const slotKey = parseSlot(c);
@@ -147,36 +153,29 @@ export function createCaptureRoutes(
             metadata: upload.metadata,
             imageBuffer: Buffer.from(await upload.file.arrayBuffer()),
           });
-          console.info(
-            JSON.stringify({
-              event: "capture.photo_saved",
+          logger.info("capture.photo_saved", {
+            restaurantId: session.restaurantId,
+            dishId,
+            captureId,
+            slotKey,
+            totalPhotos: updated.photos.length,
+          });
+          return c.json(toCaptureSessionDto(updated));
+        } catch (error) {
+          if (error instanceof CaptureDomainError) {
+            logger.info("capture.photo_rejected", {
               restaurantId: session.restaurantId,
               dishId,
               captureId,
               slotKey,
-              totalPhotos: updated.photos.length,
-            }),
-          );
-          return c.json(toCaptureSessionDto(updated));
-        } catch (error) {
-          if (error instanceof CaptureDomainError) {
-            console.info(
-              JSON.stringify({
-                event: "capture.photo_rejected",
-                restaurantId: session.restaurantId,
-                dishId,
-                captureId,
-                slotKey,
-                reason: error.code,
-              }),
-            );
+              reason: error.code,
+            });
           }
           throw error;
         }
       },
     )
     .delete("/admin/dishes/:id/captures/:captureId/photos/:slotKey", requireSession, async (c) => {
-      if (!captures) return c.json({ error: "not_found" }, 404);
       const dishId = parseUuid(c, "id");
       const captureId = parseUuid(c, "captureId");
       const slotKey = parseSlot(c);
@@ -189,19 +188,15 @@ export function createCaptureRoutes(
         captureId,
         slotKey,
       );
-      console.info(
-        JSON.stringify({
-          event: "capture.photo_deleted",
-          restaurantId: session.restaurantId,
-          dishId,
-          captureId,
-          slotKey,
-        }),
-      );
+      logger.info("capture.photo_deleted", {
+        restaurantId: session.restaurantId,
+        dishId,
+        captureId,
+        slotKey,
+      });
       return c.json(toCaptureSessionDto(updated));
     })
     .post("/admin/dishes/:id/captures/:captureId/submit", requireSession, async (c) => {
-      if (!captures) return c.json({ error: "not_found" }, 404);
       const dishId = parseUuid(c, "id");
       const captureId = parseUuid(c, "captureId");
       if (!dishId || !captureId) return c.json({ error: "invalid_request" }, 400);
@@ -209,36 +204,29 @@ export function createCaptureRoutes(
       const session = c.get("session");
       try {
         const submitted = await captures.submitCapture(session.restaurantId, dishId, captureId);
-        console.info(
-          JSON.stringify({
-            event: "capture.submitted",
-            restaurantId: session.restaurantId,
-            dishId,
-            captureId,
-            totalPhotos: submitted.photos.length,
-            jobId: submitted.processingJob?.id ?? null,
-            jobStatus: submitted.processingJob?.status ?? null,
-          }),
-        );
+        logger.info("capture.submitted", {
+          restaurantId: session.restaurantId,
+          dishId,
+          captureId,
+          totalPhotos: submitted.photos.length,
+          jobId: submitted.processingJob?.id ?? null,
+          jobStatus: submitted.processingJob?.status ?? null,
+        });
         return c.json(toCaptureSessionDto(submitted));
       } catch (error) {
         if (error instanceof CaptureDomainError && error.code === "capture_incomplete") {
-          console.info(
-            JSON.stringify({
-              event: "capture.submit_blocked",
-              restaurantId: session.restaurantId,
-              dishId,
-              captureId,
-              totalCaptured: error.validation?.totalCaptured ?? 0,
-              missingCount: error.validation?.missingRequiredSlots.length ?? 0,
-            }),
-          );
+          logger.info("capture.submit_blocked", {
+            restaurantId: session.restaurantId,
+            dishId,
+            captureId,
+            totalCaptured: error.validation?.totalCaptured ?? 0,
+            missingCount: error.validation?.missingRequiredSlots.length ?? 0,
+          });
         }
         throw error;
       }
     })
     .get("/admin/dishes/:id/captures/:captureId/job", requireSession, async (c) => {
-      if (!captures) return c.json({ error: "not_found" }, 404);
       const dishId = parseUuid(c, "id");
       const captureId = parseUuid(c, "captureId");
       if (!dishId || !captureId) return c.json({ error: "invalid_request" }, 400);
@@ -246,40 +234,32 @@ export function createCaptureRoutes(
       const session = c.get("session");
       const job = await captures.getProcessingJob(session.restaurantId, dishId, captureId);
       if (!job) return c.json({ error: "not_found" }, 404);
-      console.info(
-        JSON.stringify({
-          event: "capture.job_status_queried",
-          restaurantId: session.restaurantId,
-          dishId,
-          captureId,
-          jobId: job.id,
-          status: job.status,
-        }),
-      );
+      logger.info("capture.job_status_queried", {
+        restaurantId: session.restaurantId,
+        dishId,
+        captureId,
+        jobId: job.id,
+        status: job.status,
+      });
       return c.json(toCaptureProcessingJobDto(job));
     })
     .post("/admin/dishes/:id/captures/:captureId/reprocess", requireSession, async (c) => {
-      if (!captures) return c.json({ error: "not_found" }, 404);
       const dishId = parseUuid(c, "id");
       const captureId = parseUuid(c, "captureId");
       if (!dishId || !captureId) return c.json({ error: "invalid_request" }, 400);
 
       const session = c.get("session");
       const requeued = await captures.reprocessCapture(session.restaurantId, dishId, captureId);
-      console.info(
-        JSON.stringify({
-          event: "capture.reprocess_requested",
-          restaurantId: session.restaurantId,
-          dishId,
-          captureId,
-          jobId: requeued.processingJob?.id ?? null,
-          status: requeued.processingJob?.status ?? null,
-        }),
-      );
+      logger.info("capture.reprocess_requested", {
+        restaurantId: session.restaurantId,
+        dishId,
+        captureId,
+        jobId: requeued.processingJob?.id ?? null,
+        status: requeued.processingJob?.status ?? null,
+      });
       return c.json(toCaptureSessionDto(requeued));
     })
     .get("/admin/dishes/:id/captures/:captureId/model", requireSession, async (c) => {
-      if (!captures) return c.json({ error: "not_found" }, 404);
       const dishId = parseUuid(c, "id");
       const captureId = parseUuid(c, "captureId");
       if (!dishId || !captureId) return c.json({ error: "invalid_request" }, 400);
@@ -303,7 +283,6 @@ export function createCaptureRoutes(
       );
     })
     .get("/admin/dishes/:id/captures/:captureId/photos/:photoId", requireSession, async (c) => {
-      if (!captures) return c.json({ error: "not_found" }, 404);
       const dishId = parseUuid(c, "id");
       const captureId = parseUuid(c, "captureId");
       const photoId = parseUuid(c, "photoId");

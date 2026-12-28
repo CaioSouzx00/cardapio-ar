@@ -13,13 +13,15 @@ import {
   type RejectModelOutcome,
   type UnpublishModelOutcome,
 } from "../domain/model-publication.js";
+import type { Logger } from "../shared/logging/logger.js";
 
 export class ModelPublicationUseCases {
   constructor(
     private readonly repository: ModelPublicationRepository,
-    private readonly modelStorage?: ModelArtifactStorage,
-    private readonly menuCacheInvalidator?: MenuCacheInvalidator,
-    private readonly outboxDispatcher?: CaptureOutboxDispatcher,
+    private readonly modelStorage: ModelArtifactStorage,
+    private readonly menuCacheInvalidator: MenuCacheInvalidator,
+    private readonly outboxDispatcher: CaptureOutboxDispatcher | null,
+    private readonly logger: Logger,
   ) {}
 
   async getDishModels(restaurantId: string, dishId: string): Promise<DishModelOverview | null> {
@@ -31,7 +33,6 @@ export class ModelPublicationUseCases {
     dishId: string,
     artifactId: string,
   ): Promise<{ artifact: CaptureModelArtifact; content: Buffer } | null> {
-    if (!this.modelStorage) return null;
     const artifact = await this.repository.findArtifactById(restaurantId, dishId, artifactId);
     if (!artifact || artifact.validationStatus !== "passed") return null;
     const content = await this.modelStorage.read(artifact.storageKey);
@@ -53,16 +54,13 @@ export class ModelPublicationUseCases {
       );
     }
     if (outcome.kind === "not_validated") {
-      console.warn(
-        JSON.stringify({
-          event: "model.publish_blocked_unvalidated",
-          restaurantId: input.restaurantId,
-          dishId: input.dishId,
-          artifactId: input.artifactId,
-          actorUserId: input.actorUserId,
-          errorCount: outcome.validationReport.errorCount,
-        }),
-      );
+      this.logger.warn("model.publish_blocked_unvalidated", {
+        restaurantId: input.restaurantId,
+        dishId: input.dishId,
+        artifactId: input.artifactId,
+        actorUserId: input.actorUserId,
+        errorCount: outcome.validationReport.errorCount,
+      });
       throw new ModelPublicationDomainError(
         "model_not_validated",
         "Only validated GLB models can be published",
@@ -70,27 +68,21 @@ export class ModelPublicationUseCases {
     }
 
     if (outcome.changed) {
-      await this.menuCacheInvalidator?.invalidateRestaurantMenu(input.restaurantId);
-      console.info(
-        JSON.stringify({
-          event: outcome.action === "rolled_back" ? "model.rolled_back" : "model.published",
-          restaurantId: input.restaurantId,
-          dishId: input.dishId,
-          artifactId: input.artifactId,
-          publishedVersion: outcome.overview.publishedArtifactVersion,
-          actorUserId: input.actorUserId,
-        }),
-      );
+      await this.menuCacheInvalidator.invalidateRestaurantMenu(input.restaurantId);
+      this.logger.info(outcome.action === "rolled_back" ? "model.rolled_back" : "model.published", {
+        restaurantId: input.restaurantId,
+        dishId: input.dishId,
+        artifactId: input.artifactId,
+        publishedVersion: outcome.overview.publishedArtifactVersion,
+        actorUserId: input.actorUserId,
+      });
     } else {
-      console.info(
-        JSON.stringify({
-          event: "model.publish_idempotent_noop",
-          restaurantId: input.restaurantId,
-          dishId: input.dishId,
-          artifactId: input.artifactId,
-          actorUserId: input.actorUserId,
-        }),
-      );
+      this.logger.info("model.publish_idempotent_noop", {
+        restaurantId: input.restaurantId,
+        dishId: input.dishId,
+        artifactId: input.artifactId,
+        actorUserId: input.actorUserId,
+      });
     }
 
     return outcome;
@@ -110,16 +102,13 @@ export class ModelPublicationUseCases {
     }
 
     if (outcome.changed) {
-      await this.menuCacheInvalidator?.invalidateRestaurantMenu(input.restaurantId);
-      console.info(
-        JSON.stringify({
-          event: "model.unpublished",
-          restaurantId: input.restaurantId,
-          dishId: input.dishId,
-          previousArtifactId: outcome.previousArtifactId,
-          actorUserId: input.actorUserId,
-        }),
-      );
+      await this.menuCacheInvalidator.invalidateRestaurantMenu(input.restaurantId);
+      this.logger.info("model.unpublished", {
+        restaurantId: input.restaurantId,
+        dishId: input.dishId,
+        previousArtifactId: outcome.previousArtifactId,
+        actorUserId: input.actorUserId,
+      });
     }
 
     return outcome;
@@ -148,36 +137,30 @@ export class ModelPublicationUseCases {
     }
 
     if (outcome.unpublishedPrevious) {
-      await this.menuCacheInvalidator?.invalidateRestaurantMenu(input.restaurantId);
+      await this.menuCacheInvalidator.invalidateRestaurantMenu(input.restaurantId);
     }
 
     if (outcome.outboxEvent && this.outboxDispatcher) {
       try {
         await this.outboxDispatcher.dispatchPendingEvent(outcome.outboxEvent);
       } catch (error) {
-        console.warn(
-          JSON.stringify({
-            event: "model.reject_reprocess_dispatch_deferred",
-            restaurantId: input.restaurantId,
-            dishId: input.dishId,
-            artifactId: input.artifactId,
-            errorType: error instanceof Error ? error.name : "UnknownError",
-          }),
-        );
+        this.logger.warn("model.reject_reprocess_dispatch_deferred", {
+          restaurantId: input.restaurantId,
+          dishId: input.dishId,
+          artifactId: input.artifactId,
+          errorType: error instanceof Error ? error.name : "UnknownError",
+        });
       }
     }
 
-    console.info(
-      JSON.stringify({
-        event: "model.rejected",
-        restaurantId: input.restaurantId,
-        dishId: input.dishId,
-        artifactId: input.artifactId,
-        nextAction: input.nextAction,
-        unpublishedPrevious: outcome.unpublishedPrevious,
-        actorUserId: input.actorUserId,
-      }),
-    );
+    this.logger.info("model.rejected", {
+      restaurantId: input.restaurantId,
+      dishId: input.dishId,
+      artifactId: input.artifactId,
+      nextAction: input.nextAction,
+      unpublishedPrevious: outcome.unpublishedPrevious,
+      actorUserId: input.actorUserId,
+    });
 
     return outcome;
   }

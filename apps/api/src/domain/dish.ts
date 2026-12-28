@@ -1,4 +1,5 @@
 import type { DishCategory, DishInput } from "@cardapio/contracts";
+import { DomainError } from "../shared/errors/domain-error.js";
 
 export type Dish = DishInput & {
   id: string;
@@ -19,10 +20,11 @@ export interface DishRepository {
     id: string,
   ): Promise<"deactivated" | "already_inactive" | "not_found">;
 }
-export class DishConflictError extends Error {
+export class DishConflictError extends DomainError {
+  declare readonly code: "dish_conflict";
+
   constructor() {
-    super("Dish is referenced by historical data");
-    this.name = "DishConflictError";
+    super("dish_conflict", "Dish is referenced by historical data");
   }
 }
 

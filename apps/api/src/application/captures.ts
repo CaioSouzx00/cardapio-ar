@@ -18,14 +18,16 @@ import {
   type ModelArtifactStorage,
   type PhotoStorage,
 } from "../domain/capture.js";
+import type { Logger } from "../shared/logging/logger.js";
 import { sanitizeAndInspectCaptureImage } from "./image-sanitizer.js";
 
 export class CaptureUseCases {
   constructor(
     private readonly repository: CaptureRepository,
     private readonly storage: PhotoStorage,
-    private readonly outboxDispatcher?: CaptureOutboxDispatcher,
-    private readonly modelStorage?: ModelArtifactStorage,
+    private readonly outboxDispatcher: CaptureOutboxDispatcher | null,
+    private readonly modelStorage: ModelArtifactStorage,
+    private readonly logger: Logger,
   ) {}
 
   async listByDish(restaurantId: string, dishId: string): Promise<DishCapture[] | null> {
@@ -179,16 +181,13 @@ export class CaptureUseCases {
         await this.outboxDispatcher.dispatchPendingEvent(result.outboxEvent);
       } catch (error) {
         // Outbox row remains pending in PostgreSQL for the worker relay to recover safely.
-        console.warn(
-          JSON.stringify({
-            event: "capture.outbox_dispatch_deferred",
-            restaurantId,
-            dishId,
-            captureId,
-            jobId: result.capture.processingJob?.id ?? null,
-            errorType: error instanceof Error ? error.name : "UnknownError",
-          }),
-        );
+        this.logger.warn("capture.outbox_dispatch_deferred", {
+          restaurantId,
+          dishId,
+          captureId,
+          jobId: result.capture.processingJob?.id ?? null,
+          errorType: error instanceof Error ? error.name : "UnknownError",
+        });
       }
     }
 
@@ -229,16 +228,13 @@ export class CaptureUseCases {
       try {
         await this.outboxDispatcher.dispatchPendingEvent(result.outboxEvent);
       } catch (error) {
-        console.warn(
-          JSON.stringify({
-            event: "capture.reprocess_dispatch_deferred",
-            restaurantId,
-            dishId,
-            captureId,
-            jobId: result.capture.processingJob?.id ?? null,
-            errorType: error instanceof Error ? error.name : "UnknownError",
-          }),
-        );
+        this.logger.warn("capture.reprocess_dispatch_deferred", {
+          restaurantId,
+          dishId,
+          captureId,
+          jobId: result.capture.processingJob?.id ?? null,
+          errorType: error instanceof Error ? error.name : "UnknownError",
+        });
       }
     }
 
@@ -250,7 +246,6 @@ export class CaptureUseCases {
     dishId: string,
     captureId: string,
   ): Promise<{ artifact: CaptureModelArtifact; content: Buffer } | null> {
-    if (!this.modelStorage) return null;
     const artifact = await this.repository.findModelArtifact(restaurantId, dishId, captureId);
     if (!artifact || artifact.validationStatus !== "passed") return null;
     const content = await this.modelStorage.read(artifact.storageKey);

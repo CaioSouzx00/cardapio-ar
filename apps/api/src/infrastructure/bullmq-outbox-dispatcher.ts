@@ -6,6 +6,7 @@ import {
   type CaptureProcessingJobPayload,
 } from "@cardapio/contracts";
 import type { CaptureOutboxDispatcher, CaptureOutboxEvent } from "../domain/capture.js";
+import type { Logger } from "../shared/logging/logger.js";
 
 const DISPATCH_TIMEOUT_MS = 1_500;
 
@@ -15,6 +16,7 @@ export class BullmqOutboxDispatcher implements CaptureOutboxDispatcher {
   constructor(
     private readonly pool: Pool,
     redisUrl: string,
+    logger: Logger,
   ) {
     this.queue = new Queue<CaptureProcessingJobPayload>(CAPTURE_PROCESSING_QUEUE_NAME, {
       connection: {
@@ -37,12 +39,7 @@ export class BullmqOutboxDispatcher implements CaptureOutboxDispatcher {
       },
     });
     this.queue.on("error", (error) => {
-      console.warn(
-        JSON.stringify({
-          event: "capture.queue_error",
-          errorType: error.name,
-        }),
-      );
+      logger.warn("capture.queue_error", { errorType: error.name });
     });
   }
 

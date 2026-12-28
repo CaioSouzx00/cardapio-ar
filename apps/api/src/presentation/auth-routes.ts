@@ -1,4 +1,3 @@
-import { createHash, randomBytes } from "node:crypto";
 import { deleteCookie, setCookie, getCookie } from "hono/cookie";
 import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
@@ -7,10 +6,14 @@ import { loginRequestSchema } from "@cardapio/contracts";
 import type { AuthRepository } from "../domain/auth.js";
 import { verifyPassword } from "../application/password.js";
 import { decryptTotpSecret, matchingTotpStep } from "../application/totp.js";
+import {
+  computeSessionExpirations,
+  generateSessionToken,
+  tokenDigest,
+} from "../modules/auth/application/session-policy.js";
+import type { Logger } from "../shared/logging/logger.js";
 import { createLoginRateLimiter, type AppEnvironment } from "./http-guards.js";
 
-const SESSION_IDLE_MS = 30 * 60 * 1000;
-const SESSION_ABSOLUTE_MS = 12 * 60 * 60 * 1000;
 const RATE_MAX_ACCOUNT_FAILURES = 5;
 const RATE_MAX_CLIENT_FAILURES = 30;
 
@@ -21,10 +24,6 @@ export type AuthRouteOptions = {
   trustProxy: boolean;
 };
 
-export function tokenDigest(token: string): string {
-  return createHash("sha256").update(token).digest("hex");
-}
-
 function dummyPasswordHash(): string {
   // Valid-format fixed dummy hash ensures unknown users still pay scrypt verification cost.
   return "scrypt$32768$8$1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -34,11 +33,11 @@ export function createAuthRoutes(
   repository: AuthRepository,
   options: AuthRouteOptions,
   requireSession: MiddlewareHandler<AppEnvironment>,
+  logger: Logger,
 ) {
   const limiter = createLoginRateLimiter();
 
   return new Hono<AppEnvironment>()
-    .get("/health/live", (c) => c.json({ status: "ok" }))
     .post("/auth/login", async (c) => {
       const parsed = loginRequestSchema.safeParse(await c.req.json().catch(() => null));
       if (!parsed.success) return c.json({ error: "invalid_request" }, 400);
@@ -72,14 +71,13 @@ export function createAuthRoutes(
       const totpStep = matchingTotpStep(totpSecret, parsed.data.totpCode);
       if (!user || !user.active || !valid || !hasTotpSecret || totpStep === null) {
         for (const key of rateKeys) limiter.recordFailure(key, now);
-        console.info(JSON.stringify({ event: "auth.login_failed", reason: "invalid_credentials" }));
+        logger.info("auth.login_failed", { reason: "invalid_credentials" });
         return c.json({ error: "invalid_credentials" }, 401);
       }
 
-      const token = randomBytes(32).toString("base64url");
+      const token = generateSessionToken();
       const createdAt = new Date();
-      const expiresAt = new Date(createdAt.getTime() + SESSION_ABSOLUTE_MS);
-      const idleExpiresAt = new Date(createdAt.getTime() + SESSION_IDLE_MS);
+      const { expiresAt, idleExpiresAt } = computeSessionExpirations(createdAt);
       const sessionCreated = await repository.createSession({
         userId: user.id,
         tokenHash: tokenDigest(token),
@@ -89,11 +87,11 @@ export function createAuthRoutes(
       });
       if (!sessionCreated) {
         for (const key of rateKeys) limiter.recordFailure(key, now);
-        console.info(JSON.stringify({ event: "auth.login_failed", reason: "invalid_credentials" }));
+        logger.info("auth.login_failed", { reason: "invalid_credentials" });
         return c.json({ error: "invalid_credentials" }, 401);
       }
       for (const key of rateKeys) limiter.clear(key);
-      console.info(JSON.stringify({ event: "auth.login_succeeded", userId: user.id }));
+      logger.info("auth.login_succeeded", { userId: user.id });
       setCookie(c, options.sessionCookieName, token, {
         httpOnly: true,
         secure: options.secureCookies,
@@ -109,9 +107,7 @@ export function createAuthRoutes(
     .post("/auth/logout", requireSession, async (c) => {
       const token = getCookie(c, options.sessionCookieName);
       if (token) await repository.revokeSession(tokenDigest(token));
-      console.info(
-        JSON.stringify({ event: "auth.logout_succeeded", userId: c.get("session").userId }),
-      );
+      logger.info("auth.logout_succeeded", { userId: c.get("session").userId });
       deleteCookie(c, options.sessionCookieName, {
         path: "/",
         secure: options.secureCookies,

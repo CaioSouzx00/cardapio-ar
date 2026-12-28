@@ -14,10 +14,13 @@ import { createApp } from "../app.js";
 import { sanitizeAndInspectCaptureImage } from "../application/image-sanitizer.js";
 import { hashPassword } from "../application/password.js";
 import { CaptureDomainError, type CaptureModelArtifact } from "../domain/capture.js";
-import { PostgresDishRepository } from "../infrastructure/postgres-dish-repository.js";
 import type { DishRepository } from "../domain/dish.js";
+import type { ModelPublicationRepository } from "../domain/model-publication.js";
+import type { TableRepository } from "../domain/table.js";
 import { LocalModelStorage } from "../infrastructure/local-model-storage.js";
 import { LocalPhotoStorage } from "../infrastructure/local-photo-storage.js";
+import { PublicMenuCache } from "../infrastructure/public-menu-cache.js";
+import { noopLogger } from "../shared/logging/logger.js";
 import {
   DISH_A,
   DISH_B,
@@ -28,6 +31,7 @@ import {
   makeSyntheticJpeg,
   makeSyntheticPng,
   makeSyntheticWebp,
+  RESTAURANT_A,
   TEST_AUTH_KEY,
   TEST_ORIGIN,
   TEST_PASSWORD,
@@ -38,43 +42,65 @@ let testPasswordHash = "";
 let tempStorageDir = "";
 let tempModelDir = "";
 
-function buildCaptureTestApp(options?: { failQueueDispatch?: boolean; withDishRepo?: boolean }) {
+function buildCaptureTestApp(options?: { failQueueDispatch?: boolean }) {
   const captureRepository = new InMemoryCaptureRepo();
   const outboxDispatcher = new FakeOutboxDispatcher(captureRepository);
   outboxDispatcher.shouldFail = options?.failQueueDispatch ?? false;
 
-  const stubDishRepo: DishRepository | undefined = options?.withDishRepo
-    ? ({
-        list: async () => [],
-        findById: async () => null,
-        create: async () => {
-          throw new Error("unused");
-        },
-        update: async () => null,
-        deactivate: async () => "not_found",
-      } satisfies Pick<
-        PostgresDishRepository,
-        "list" | "findById" | "create" | "update" | "deactivate"
-      >)
-    : undefined;
+  const dishRepository: DishRepository = {
+    list: async () => [],
+    findById: async () => null,
+    create: async () => {
+      throw new Error("unused");
+    },
+    update: async () => null,
+    deactivate: async () => "not_found",
+  };
+  const tableRepository: TableRepository = {
+    list: async () => [],
+    create: async () => {
+      throw new Error("unused");
+    },
+    setActive: async () => null,
+    rotateToken: async () => null,
+    resolve: async () => null,
+    resolveModel: async () => null,
+  };
+  const modelPublicationRepository: ModelPublicationRepository = {
+    getDishModelOverview: async () => null,
+    findArtifactById: async () => null,
+    publishArtifact: async () => ({ kind: "not_found" }),
+    unpublishDishModel: async () => ({ kind: "not_found" }),
+    rejectArtifact: async () => ({ kind: "not_found" }),
+  };
 
-  const app = createApp(
-    new InMemoryAuthRepo(testPasswordHash),
-    {
+  const app = createApp({
+    config: {
       publicAppOrigin: TEST_ORIGIN,
+      publicRestaurantId: RESTAURANT_A,
       secureCookies: false,
       authEncryptionKey: TEST_AUTH_KEY,
       trustProxy: false,
     },
-    stubDishRepo,
-    undefined,
-    {
-      captureRepository,
-      photoStorage: new LocalPhotoStorage(tempStorageDir),
-      modelStorage: new LocalModelStorage(tempModelDir),
-      outboxDispatcher,
+    repositories: {
+      auth: new InMemoryAuthRepo(testPasswordHash),
+      dishes: dishRepository,
+      tables: tableRepository,
+      captures: captureRepository,
+      modelPublication: modelPublicationRepository,
     },
-  );
+    storage: {
+      photos: new LocalPhotoStorage(tempStorageDir),
+      models: new LocalModelStorage(tempModelDir),
+    },
+    publicMenuCache: new PublicMenuCache(),
+    outboxDispatcher,
+    readiness: {
+      checkDatabase: async () => true,
+      checkRedis: null,
+    },
+    logger: noopLogger,
+  });
   return { app, captureRepository, outboxDispatcher };
 }
 
@@ -570,7 +596,7 @@ describe("capture API endpoints, authorization, and authoritative submission gat
     assert.equal(canTransitionCaptureJobStatus("failed", "processing"), false);
     assert.throws(() => assertValidCaptureJobTransition("queued", "succeeded"));
 
-    const { app, captureRepository } = buildCaptureTestApp({ withDishRepo: true });
+    const { app, captureRepository } = buildCaptureTestApp();
     const cookieA = await loginTestUser(app, "a@example.test");
     const cookieB = await loginTestUser(app, "b@example.test");
 

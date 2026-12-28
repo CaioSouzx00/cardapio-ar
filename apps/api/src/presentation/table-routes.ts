@@ -10,12 +10,12 @@ import type { AppEnvironment } from "./http-guards.js";
 const PUBLIC_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
 export function createTableRoutes(
-  tableRepository: TableRepository | undefined,
+  tableRepository: TableRepository,
   publicAppOrigin: string,
   requireSession: MiddlewareHandler<AppEnvironment>,
-  options?: {
-    menuCache?: PublicMenuCache;
-    modelStorage?: ModelArtifactStorage;
+  options: {
+    menuCache: PublicMenuCache;
+    modelStorage: ModelArtifactStorage;
   },
 ) {
   const publicBase = publicAppOrigin.replace(/\/$/, "");
@@ -31,13 +31,13 @@ export function createTableRoutes(
   return new Hono<AppEnvironment>()
     .get("/public/tables/:token", async (c) => {
       const token = c.req.param("token");
-      if (!tableRepository || !token || !PUBLIC_TOKEN_PATTERN.test(token)) {
+      if (!token || !PUBLIC_TOKEN_PATTERN.test(token)) {
         return c.json({ error: "menu_unavailable" }, 404);
       }
-      const cached = options?.menuCache?.get(token) ?? null;
+      const cached = options.menuCache.get(token);
       const result = cached ?? (await tableRepository.resolve(token));
       if (!result) return c.json({ error: "menu_unavailable" }, 404);
-      if (!cached && options?.menuCache) {
+      if (!cached) {
         options.menuCache.set(token, result);
       }
 
@@ -59,13 +59,7 @@ export function createTableRoutes(
     .get("/public/tables/:token/models/:artifactId", async (c) => {
       const token = c.req.param("token");
       const artifactIdParsed = uuidParamSchema.safeParse(c.req.param("artifactId"));
-      if (
-        !tableRepository?.resolveModel ||
-        !options?.modelStorage ||
-        !token ||
-        !PUBLIC_TOKEN_PATTERN.test(token) ||
-        !artifactIdParsed.success
-      ) {
+      if (!token || !PUBLIC_TOKEN_PATTERN.test(token) || !artifactIdParsed.success) {
         return c.json({ error: "not_found" }, 404);
       }
 
@@ -93,13 +87,11 @@ export function createTableRoutes(
       return c.body(new Uint8Array(content.buffer, content.byteOffset, content.byteLength));
     })
     .get("/admin/tables", requireSession, async (c) => {
-      if (!tableRepository) return c.json({ error: "not_found" }, 404);
       return c.json((await tableRepository.list(c.get("session").restaurantId)).map(toTableDto));
     })
     .post("/admin/tables", requireSession, async (c) => {
       const parsed = tableInputSchema.safeParse(await c.req.json().catch(() => null));
       if (!parsed.success) return c.json({ error: "invalid_request" }, 400);
-      if (!tableRepository) return c.json({ error: "not_found" }, 404);
       const table = await tableRepository.create(
         c.get("session").restaurantId,
         parsed.data.name.normalize("NFC").trim(),
@@ -119,17 +111,16 @@ export function createTableRoutes(
       ) {
         return c.json({ error: "invalid_request" }, 400);
       }
-      if (!tableRepository) return c.json({ error: "not_found" }, 404);
       const restaurantId = c.get("session").restaurantId;
       const table = await tableRepository.setActive(restaurantId, id, body.active);
       if (table) {
-        await options?.menuCache?.invalidateRestaurantMenu(restaurantId);
+        await options.menuCache.invalidateRestaurantMenu(restaurantId);
       }
       return table ? c.json(toTableDto(table)) : c.json({ error: "not_found" }, 404);
     })
     .post("/admin/tables/:id/rotate", requireSession, async (c) => {
       const id = c.req.param("id");
-      if (!id || !tableRepository) return c.json({ error: "not_found" }, 404);
+      if (!id) return c.json({ error: "not_found" }, 404);
       const restaurantId = c.get("session").restaurantId;
       const table = await tableRepository.rotateToken(
         restaurantId,
@@ -137,7 +128,7 @@ export function createTableRoutes(
         randomBytes(32).toString("base64url"),
       );
       if (table) {
-        await options?.menuCache?.invalidateRestaurantMenu(restaurantId);
+        await options.menuCache.invalidateRestaurantMenu(restaurantId);
       }
       return table ? c.json(toTableDto(table)) : c.json({ error: "not_found" }, 404);
     });

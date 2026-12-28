@@ -5,8 +5,8 @@
   "type": "module",
   "exports": {
     "./client": {
-      "types": "./src/app.ts",
-      "import": "./src/app.ts"
+      "types": "./src/api-type.ts",
+      "import": "./src/api-type.ts"
     }
   },
   "scripts": {

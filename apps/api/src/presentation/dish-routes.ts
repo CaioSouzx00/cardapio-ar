@@ -1,9 +1,14 @@
 import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { dishInputSchema, dishListQuerySchema } from "@cardapio/contracts";
 import type { DishUseCases } from "../application/dishes.js";
-import type { Dish } from "../domain/dish.js";
+import type { Dish, DishConflictError } from "../domain/dish.js";
 import type { AppEnvironment } from "./http-guards.js";
+
+export const DISH_ERROR_STATUS = {
+  dish_conflict: 409,
+} as const satisfies Record<DishConflictError["code"], ContentfulStatusCode>;
 
 export function toDishDto(dish: Dish) {
   return {
@@ -21,27 +26,33 @@ export function toDishDto(dish: Dish) {
   };
 }
 
+export function createPublicDishRoutes(dishes: DishUseCases, publicRestaurantId: string) {
+  return new Hono<AppEnvironment>().get("/dishes", async (c) => {
+    const parsed = dishListQuerySchema.safeParse({ category: c.req.query("category") });
+    if (!parsed.success) return c.json({ error: "invalid_request" }, 400);
+    const result = await dishes.list(publicRestaurantId, true, parsed.data.category);
+    return c.json(result.map(toDishDto));
+  });
+}
+
 export function createDishRoutes(
-  dishes: DishUseCases | null,
+  dishes: DishUseCases,
   requireSession: MiddlewareHandler<AppEnvironment>,
 ) {
   return new Hono<AppEnvironment>()
     .get("/admin/dishes", requireSession, async (c) => {
-      if (!dishes) return c.json({ error: "not_found" }, 404);
       const parsed = dishListQuerySchema.safeParse({ category: c.req.query("category") });
       if (!parsed.success) return c.json({ error: "invalid_request" }, 400);
       const result = await dishes.list(c.get("session").restaurantId, false, parsed.data.category);
       return c.json(result.map(toDishDto));
     })
     .get("/admin/dishes/:id", requireSession, async (c) => {
-      if (!dishes) return c.json({ error: "not_found" }, 404);
       const id = c.req.param("id");
       if (!id) return c.json({ error: "not_found" }, 404);
       const dish = await dishes.get(c.get("session").restaurantId, id);
       return dish ? c.json(toDishDto(dish)) : c.json({ error: "not_found" }, 404);
     })
     .post("/admin/dishes", requireSession, async (c) => {
-      if (!dishes) return c.json({ error: "not_found" }, 404);
       const parsed = dishInputSchema.safeParse(await c.req.json().catch(() => null));
       if (!parsed.success)
         return c.json(
@@ -52,7 +63,6 @@ export function createDishRoutes(
       return c.json(toDishDto(dish), 201);
     })
     .put("/admin/dishes/:id", requireSession, async (c) => {
-      if (!dishes) return c.json({ error: "not_found" }, 404);
       const id = c.req.param("id");
       if (!id) return c.json({ error: "not_found" }, 404);
       const parsed = dishInputSchema.safeParse(await c.req.json().catch(() => null));
@@ -65,7 +75,6 @@ export function createDishRoutes(
       return dish ? c.json(toDishDto(dish)) : c.json({ error: "not_found" }, 404);
     })
     .delete("/admin/dishes/:id", requireSession, async (c) => {
-      if (!dishes) return c.json({ error: "not_found" }, 404);
       const id = c.req.param("id");
       if (!id) return c.json({ error: "not_found" }, 404);
       const result = await dishes.deactivate(c.get("session").restaurantId, id);

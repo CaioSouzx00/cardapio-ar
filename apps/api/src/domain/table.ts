@@ -32,5 +32,5 @@ export interface TableRepository {
   setActive(restaurantId: string, id: string, active: boolean): Promise<DiningTable | null>;
   rotateToken(restaurantId: string, id: string, token: string): Promise<DiningTable | null>;
   resolve(token: string): Promise<PublicMenuResolution | null>;
-  resolveModel?(token: string, artifactId: string): Promise<PublicMenuModelAsset | null>;
+  resolveModel(token: string, artifactId: string): Promise<PublicMenuModelAsset | null>;
 }

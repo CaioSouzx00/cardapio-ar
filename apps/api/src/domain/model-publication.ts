@@ -3,6 +3,7 @@ import type {
   ModelRejectionNextAction,
   ModelValidationReport,
 } from "@cardapio/contracts";
+import { DomainError } from "../shared/errors/domain-error.js";
 import type { CaptureModelArtifact, CaptureOutboxEvent } from "./capture.js";
 
 export type ModelAuditEntry = {
@@ -89,15 +90,13 @@ export interface MenuCacheInvalidator {
   invalidateRestaurantMenu(restaurantId: string): Promise<void>;
 }
 
-export class ModelPublicationDomainError extends Error {
-  constructor(
-    public readonly code:
-      | "dish_or_model_not_found"
-      | "model_not_validated"
-      | "processing_in_progress",
-    message: string,
-  ) {
-    super(message);
-    this.name = "ModelPublicationDomainError";
+export type ModelPublicationDomainErrorCode =
+  "dish_or_model_not_found" | "model_not_validated" | "processing_in_progress";
+
+export class ModelPublicationDomainError extends DomainError {
+  declare readonly code: ModelPublicationDomainErrorCode;
+
+  constructor(code: ModelPublicationDomainErrorCode, message: string) {
+    super(code, message);
   }
 }

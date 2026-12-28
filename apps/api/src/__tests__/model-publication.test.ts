@@ -31,6 +31,7 @@ import type {
 import { LocalModelStorage } from "../infrastructure/local-model-storage.js";
 import { LocalPhotoStorage } from "../infrastructure/local-photo-storage.js";
 import { PublicMenuCache } from "../infrastructure/public-menu-cache.js";
+import { noopLogger } from "../shared/logging/logger.js";
 import {
   DISH_A,
   DISH_B,
@@ -799,25 +800,33 @@ async function seedSubmittedCaptureWithArtifacts() {
   });
   captureRepo.artifacts.set(captureId, [v1, v2, invalid]);
 
-  const app = createApp(
-    authRepo,
-    {
+  const app = createApp({
+    config: {
       publicAppOrigin: TEST_ORIGIN,
+      publicRestaurantId: RESTAURANT_A,
       secureCookies: false,
       authEncryptionKey: TEST_AUTH_KEY,
       trustProxy: false,
     },
-    store.asDishRepository(),
-    store.asTableRepository(),
-    {
-      captureRepository: captureRepo,
-      photoStorage: new LocalPhotoStorage(tempStorageDir),
-      modelStorage: new LocalModelStorage(tempModelDir),
-      modelPublicationRepository: store,
-      publicMenuCache,
-      outboxDispatcher,
+    repositories: {
+      auth: authRepo,
+      dishes: store.asDishRepository(),
+      tables: store.asTableRepository(),
+      captures: captureRepo,
+      modelPublication: store,
     },
-  );
+    storage: {
+      photos: new LocalPhotoStorage(tempStorageDir),
+      models: new LocalModelStorage(tempModelDir),
+    },
+    publicMenuCache,
+    outboxDispatcher,
+    readiness: {
+      checkDatabase: async () => true,
+      checkRedis: null,
+    },
+    logger: noopLogger,
+  });
 
   return {
     app,
