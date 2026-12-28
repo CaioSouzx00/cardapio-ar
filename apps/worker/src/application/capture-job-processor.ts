@@ -1,5 +1,7 @@
 import {
+  assertValidCaptureJobTransition,
   captureProcessingJobPayloadSchema,
+  captureProcessingStageSchema,
   type CaptureProcessingJobPayload,
 } from "@cardapio/contracts";
 import {
@@ -7,6 +9,7 @@ import {
   TransientProcessingError,
   type CaptureJobRepository,
   type CaptureProcessor,
+  type CaptureProgressUpdate,
 } from "../domain/capture-job.js";
 import { sanitizeFailureReason } from "./backoff.js";
 
@@ -23,6 +26,17 @@ export type JobExecutionOutcome =
   | { kind: "skipped"; reason: "already_finished" | "not_found" }
   | { kind: "permanent_failure"; jobId: string; code: string; reason: string }
   | { kind: "retryable_failure"; jobId: string; code: string; reason: string };
+
+function normalizeReportedProgress(update: CaptureProgressUpdate): CaptureProgressUpdate | null {
+  const parsedStage = captureProcessingStageSchema.safeParse(update.stage);
+  if (!parsedStage.success) return null;
+  if (update.progressPercent === null) {
+    return { stage: parsedStage.data, progressPercent: null };
+  }
+  if (!Number.isInteger(update.progressPercent)) return null;
+  if (update.progressPercent < 0 || update.progressPercent > 100) return null;
+  return { stage: parsedStage.data, progressPercent: update.progressPercent };
+}
 
 export class CaptureJobRunner {
   private readonly heartbeatIntervalMs: number;
@@ -100,6 +114,9 @@ export class CaptureJobRunner {
         jobId: job.id,
         captureId: job.captureId,
         dishId: job.dishId,
+        previousStatus: job.previousStatus ?? "queued",
+        status: job.status,
+        startedAt: job.startedAt.toISOString(),
         attemptCount: job.attemptCount,
         maxAttempts: job.maxAttempts,
         workerId: this.options.workerId,
@@ -138,14 +155,44 @@ export class CaptureJobRunner {
     }, this.heartbeatIntervalMs);
     heartbeatTimer.unref();
 
+    const reportProgress = async (update: CaptureProgressUpdate): Promise<void> => {
+      if (!this.jobRepository.updateProgress || attemptAbortController.signal.aborted) return;
+      const normalized = normalizeReportedProgress(update);
+      if (!normalized) return;
+      try {
+        await this.jobRepository.updateProgress(job.id, this.options.workerId, normalized);
+        console.info(
+          JSON.stringify({
+            event: "job.progress",
+            jobId: job.id,
+            captureId: job.captureId,
+            stage: normalized.stage,
+            progressPercent: normalized.progressPercent,
+          }),
+        );
+      } catch (error) {
+        console.warn(
+          JSON.stringify({
+            event: "job.progress_update_failed",
+            jobId: job.id,
+            workerId: this.options.workerId,
+            errorType: error instanceof Error ? error.name : "UnknownError",
+          }),
+        );
+      }
+    };
+
     try {
       const artifact = await this.processor.process({
         job,
         photos,
         signal: attemptAbortController.signal,
+        reportProgress,
       });
 
-      const durationMs = Math.max(0, this.now() - job.startedAt.getTime());
+      assertValidCaptureJobTransition(job.status, "succeeded");
+      const finishedAtMs = this.now();
+      const durationMs = Math.max(0, finishedAtMs - job.startedAt.getTime());
       await this.jobRepository.markSucceeded(
         job.id,
         this.options.workerId,
@@ -157,6 +204,11 @@ export class CaptureJobRunner {
           event: "job.succeeded",
           jobId: job.id,
           captureId: job.captureId,
+          dishId: job.dishId,
+          previousStatus: job.status,
+          status: "succeeded",
+          startedAt: job.startedAt.toISOString(),
+          finishedAt: new Date(finishedAtMs).toISOString(),
           attemptCount: job.attemptCount,
           durationMs,
           ...(artifact
@@ -171,7 +223,8 @@ export class CaptureJobRunner {
       );
       return { kind: "succeeded", jobId: job.id, durationMs };
     } catch (error) {
-      const durationMs = Math.max(0, this.now() - job.startedAt.getTime());
+      const finishedAtMs = this.now();
+      const durationMs = Math.max(0, finishedAtMs - job.startedAt.getTime());
       const failureCode = timedOut
         ? "processing_timeout"
         : error instanceof PermanentProcessingError || error instanceof TransientProcessingError
@@ -186,6 +239,7 @@ export class CaptureJobRunner {
       const isPermanent = error instanceof PermanentProcessingError || attemptsExhausted;
 
       if (isPermanent) {
+        assertValidCaptureJobTransition(job.status, "failed");
         await this.jobRepository.markFailed(
           job.id,
           this.options.workerId,
@@ -198,6 +252,11 @@ export class CaptureJobRunner {
             event: "job.failed",
             jobId: job.id,
             captureId: job.captureId,
+            dishId: job.dishId,
+            previousStatus: job.status,
+            status: "failed",
+            startedAt: job.startedAt.toISOString(),
+            finishedAt: new Date(finishedAtMs).toISOString(),
             attemptCount: job.attemptCount,
             durationMs,
             failureCode,
@@ -207,6 +266,7 @@ export class CaptureJobRunner {
         throw new PermanentProcessingError(failureCode, failureReason);
       }
 
+      assertValidCaptureJobTransition(job.status, "queued");
       await this.jobRepository.markRetryPending(
         job.id,
         this.options.workerId,
@@ -218,6 +278,9 @@ export class CaptureJobRunner {
           event: "job.retry_scheduled",
           jobId: job.id,
           captureId: job.captureId,
+          dishId: job.dishId,
+          previousStatus: job.status,
+          status: "queued",
           attemptCount: job.attemptCount,
           maxAttempts: job.maxAttempts,
           failureCode,

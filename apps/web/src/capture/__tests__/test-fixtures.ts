@@ -1,9 +1,13 @@
 import { vi } from "vitest";
 import {
   CAPTURE_REQUIRED_SLOTS,
+  describeCaptureJobPresentation,
   type CaptureProcessingJobDto,
+  type CaptureProcessingStage,
+  type CaptureProcessingStatus,
   type CaptureSessionDto,
   type DishDto,
+  type DishProcessingStatusDto,
 } from "@cardapio/contracts";
 import type { CaptureClientApi } from "../services/capture-client";
 import type {
@@ -64,6 +68,48 @@ export function makeDraftPhoto(slotKey: string, width = 1280, height = 720): Loc
   };
 }
 
+export function makeProcessingJobDto(
+  overrides: Partial<CaptureProcessingJobDto> & { status?: CaptureProcessingStatus } = {},
+): CaptureProcessingJobDto {
+  const status: CaptureProcessingStatus = overrides.status ?? "queued";
+  const currentStage: CaptureProcessingStage | null = overrides.currentStage ?? null;
+  const modelArtifact = overrides.modelArtifact ?? null;
+  const presentation = describeCaptureJobPresentation({
+    status,
+    failureCode: overrides.failureCode ?? null,
+    failureReason: overrides.failureReason ?? null,
+    currentStage,
+    hasModelArtifact: modelArtifact !== null,
+  });
+
+  return {
+    id: "77777777-7777-4777-8777-000000000001",
+    captureId: "55555555-5555-4555-8555-000000000001",
+    dishId: TEST_DISH.id,
+    status,
+    statusLabel: presentation.statusLabel,
+    statusMessage: presentation.statusMessage,
+    nextAction: presentation.nextAction,
+    nextStepMessage: presentation.nextStepMessage,
+    currentStage,
+    currentStageLabel: presentation.currentStageLabel,
+    progressPercent: status === "processing" ? (overrides.progressPercent ?? null) : null,
+    progressUpdatedAt: status === "processing" ? (overrides.progressUpdatedAt ?? null) : null,
+    attemptCount: 0,
+    maxAttempts: 5,
+    queuedAt: "2026-12-25T12:10:00.000Z",
+    startedAt: null,
+    lastHeartbeatAt: null,
+    finishedAt: null,
+    durationMs: null,
+    failureCode: null,
+    updatedAt: "2026-12-25T12:10:00.000Z",
+    modelArtifact,
+    ...overrides,
+    failureReason: presentation.failureReason ?? overrides.failureReason ?? null,
+  };
+}
+
 export function createFakeCaptureApi(): CaptureClientApi {
   const baseSession: CaptureSessionDto = {
     id: "55555555-5555-4555-8555-000000000001",
@@ -91,26 +137,19 @@ export function createFakeCaptureApi(): CaptureClientApi {
     processingJob: null,
   };
 
-  const queuedJob: CaptureProcessingJobDto = {
-    id: "77777777-7777-4777-8777-000000000001",
-    captureId: baseSession.id,
+  const queuedJob = makeProcessingJobDto({ status: "queued" });
+  const emptyDishStatus: DishProcessingStatusDto = {
     dishId: TEST_DISH.id,
-    status: "queued",
-    attemptCount: 0,
-    maxAttempts: 5,
-    queuedAt: "2026-12-25T12:10:00.000Z",
-    startedAt: null,
-    lastHeartbeatAt: null,
-    finishedAt: null,
-    durationMs: null,
-    failureCode: null,
-    failureReason: null,
-    updatedAt: "2026-12-25T12:10:00.000Z",
-    modelArtifact: null,
+    latestCaptureId: null,
+    captureStatus: null,
+    photoCount: 0,
+    processingJob: null,
   };
 
   return {
     listDishCaptures: vi.fn(async () => []),
+    listDishProcessingStatuses: vi.fn(async () => []),
+    getDishProcessingStatus: vi.fn(async () => emptyDishStatus),
     createOrResumeServerCapture: vi.fn(async () => baseSession),
     uploadCapturePhotoSlot: vi.fn(async () => baseSession),
     deleteCapturePhotoSlot: vi.fn(async () => baseSession),

@@ -103,7 +103,9 @@ def _make_manifest(
     )
 
 
-def test_end_to_end_pipeline_cleans_mesh_decimates_bakes_uv_and_stores_immutable_glb(tmp_path: Path) -> None:
+def test_end_to_end_pipeline_cleans_mesh_decimates_bakes_uv_and_stores_immutable_glb(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     photos = _create_valid_capture_photos(tmp_path / "photos_storage")
     manifest = _make_manifest(tmp_path, photos)
 
@@ -119,6 +121,17 @@ def test_end_to_end_pipeline_cleans_mesh_decimates_bakes_uv_and_stores_immutable
     assert result["status"] == "succeeded"
     assert result["eligibleForPublish"] is True
     assert manifest.artifact_output_path.is_file()
+
+    captured = capsys.readouterr()
+    stage_events = [
+        json.loads(line)
+        for line in captured.err.splitlines()
+        if line.strip().startswith("{")
+    ]
+    changed = [e for e in stage_events if e.get("event") == "photogrammetry.stage_changed"]
+    assert any(e.get("stage") == "ingest" and e.get("progressPercent") == 100 and e.get("jobId") == manifest.job_id for e in changed)
+    assert any(e.get("stage") == "photogrammetry" and e.get("progressPercent") is None and e.get("jobId") == manifest.job_id for e in changed)
+    assert any(e.get("stage") == "store" and e.get("progressPercent") is None and e.get("jobId") == manifest.job_id for e in changed)
 
     metrics = result["qualityMetrics"]
     assert isinstance(metrics, dict)

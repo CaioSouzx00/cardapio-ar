@@ -1,3 +1,4 @@
+import React from "react";
 import {
   CAPTURE_PROTOCOL_RULES,
   captureAngleGroups,
@@ -11,6 +12,7 @@ type CapturePrepStepProps = {
   onChangePrepChecks: (next: PrepChecklistState) => void;
   photoCount: number;
   submittedHistory: CaptureSessionDto[];
+  reprocessingCaptureId?: string | null;
   onRefreshJobs: () => void;
   onReprocessCapture: (captureId: string) => void;
   onStartCamera: () => void;
@@ -22,12 +24,22 @@ export function CapturePrepStep({
   onChangePrepChecks,
   photoCount,
   submittedHistory,
+  reprocessingCaptureId = null,
   onRefreshJobs,
   onReprocessCapture,
   onStartCamera,
   onGoToReview,
 }: CapturePrepStepProps) {
   const allChecked = prepChecks.centered && prepChecks.cleanBackground && prepChecks.evenLighting;
+  const checklistRef = React.useRef<HTMLFieldSetElement | null>(null);
+
+  const handleRetakeFromHistory = () => {
+    checklistRef.current?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    const firstCheckbox = checklistRef.current?.querySelector("input[type='checkbox']");
+    if (firstCheckbox instanceof HTMLElement) {
+      firstCheckbox.focus();
+    }
+  };
 
   return (
     <section className="capture-prep" aria-labelledby="prep-heading">
@@ -60,7 +72,7 @@ export function CapturePrepStep({
         </article>
       </div>
 
-      <fieldset className="prep-checklist">
+      <fieldset ref={checklistRef} className="prep-checklist">
         <legend>Confirme antes de abrir a câmera</legend>
         <label className="check-item">
           <input
@@ -134,8 +146,10 @@ export function CapturePrepStep({
                 </div>
                 <CaptureJobStatusCard
                   job={item.processingJob}
+                  reprocessing={reprocessingCaptureId === item.id}
                   onRefresh={onRefreshJobs}
                   onReprocess={() => onReprocessCapture(item.id)}
+                  onRetakeCapture={handleRetakeFromHistory}
                 />
               </li>
             ))}

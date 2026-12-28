@@ -5,6 +5,7 @@ import type {
   CaptureAngleGroup,
   CaptureOrientation,
   CaptureProcessingJobPayload,
+  CaptureProcessingStage,
   CaptureProcessingStatus,
   CaptureSource,
   CaptureStatus,
@@ -76,6 +77,9 @@ export type CaptureProcessingJob = {
   dishId: string;
   captureId: string;
   status: CaptureProcessingStatus;
+  currentStage: CaptureProcessingStage | null;
+  progressPercent: number | null;
+  progressUpdatedAt: Date | null;
   attemptCount: number;
   maxAttempts: number;
   workerId: string | null;
@@ -89,6 +93,14 @@ export type CaptureProcessingJob = {
   createdAt: Date;
   updatedAt: Date;
   modelArtifact: CaptureModelArtifact | null;
+};
+
+export type DishProcessingStatus = {
+  dishId: string;
+  latestCaptureId: string | null;
+  captureStatus: CaptureStatus | null;
+  photoCount: number;
+  processingJob: CaptureProcessingJob | null;
 };
 
 export type CaptureOutboxEvent = {
@@ -170,6 +182,11 @@ export type ReprocessCaptureResult =
 export interface CaptureRepository {
   dishExists(restaurantId: string, dishId: string): Promise<boolean>;
   listByDish(restaurantId: string, dishId: string): Promise<DishCapture[]>;
+  listDishProcessingStatuses(restaurantId: string): Promise<DishProcessingStatus[]>;
+  findDishProcessingStatus(
+    restaurantId: string,
+    dishId: string,
+  ): Promise<DishProcessingStatus | null>;
   findById(restaurantId: string, dishId: string, captureId: string): Promise<DishCapture | null>;
   findProcessingJob(
     restaurantId: string,

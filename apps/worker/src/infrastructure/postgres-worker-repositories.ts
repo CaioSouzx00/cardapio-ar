@@ -1,5 +1,6 @@
 import type { Pool } from "pg";
 import {
+  assertValidCaptureJobTransition,
   CAPTURE_OUTBOX_EVENT_TYPE,
   captureProcessingJobPayloadSchema,
   type CaptureAngleGroup,
@@ -8,6 +9,7 @@ import {
 import type {
   CaptureJobRepository,
   CapturePhotoInput,
+  CaptureProgressUpdate,
   ClaimJobResult,
   CompletedModelArtifact,
   OutboxRepository,
@@ -201,6 +203,9 @@ export class PostgresCaptureJobRepository implements CaptureJobRepository {
         return { kind: "active_elsewhere" };
       }
 
+      const allowStaleReclaim = existing.status === "processing";
+      assertValidCaptureJobTransition(existing.status, "processing", { allowStaleReclaim });
+
       const claimedResult = await client.query<JobRow>(
         `UPDATE capture_processing_jobs
          SET status = 'processing',
@@ -208,6 +213,9 @@ export class PostgresCaptureJobRepository implements CaptureJobRepository {
              attempt_count = attempt_count + 1,
              started_at = COALESCE(started_at, now()),
              last_heartbeat_at = now(),
+             current_stage = NULL,
+             progress_percent = NULL,
+             progress_updated_at = NULL,
              updated_at = now()
          WHERE id = $1
          RETURNING id, restaurant_id, dish_id, capture_id, status, attempt_count, max_attempts,
@@ -250,6 +258,7 @@ export class PostgresCaptureJobRepository implements CaptureJobRepository {
           dishId: claimed.dish_id,
           captureId: claimed.capture_id,
           status: claimed.status,
+          previousStatus: existing.status,
           attemptCount: claimed.attempt_count,
           maxAttempts: claimed.max_attempts,
           workerId: input.workerId,
@@ -277,6 +286,25 @@ export class PostgresCaptureJobRepository implements CaptureJobRepository {
     return result.rowCount === 1;
   }
 
+  async updateProgress(
+    jobId: string,
+    workerId: string,
+    update: CaptureProgressUpdate,
+  ): Promise<boolean> {
+    const result = await this.pool.query({
+      name: "worker_job_update_progress",
+      text: `UPDATE capture_processing_jobs
+             SET current_stage = $3,
+                 progress_percent = $4,
+                 progress_updated_at = now(),
+                 last_heartbeat_at = now(),
+                 updated_at = now()
+             WHERE id = $1 AND status = 'processing' AND worker_id = $2`,
+      values: [jobId, workerId, update.stage, update.progressPercent],
+    });
+    return result.rowCount === 1;
+  }
+
   async markSucceeded(
     jobId: string,
     workerId: string,
@@ -291,6 +319,9 @@ export class PostgresCaptureJobRepository implements CaptureJobRepository {
                    finished_at = now(),
                    duration_ms = $3,
                    last_heartbeat_at = now(),
+                   current_stage = NULL,
+                   progress_percent = NULL,
+                   progress_updated_at = NULL,
                    failure_code = NULL,
                    failure_reason = NULL,
                    updated_at = now()
@@ -313,6 +344,9 @@ export class PostgresCaptureJobRepository implements CaptureJobRepository {
              finished_at = now(),
              duration_ms = $3,
              last_heartbeat_at = now(),
+             current_stage = NULL,
+             progress_percent = NULL,
+             progress_updated_at = NULL,
              failure_code = NULL,
              failure_reason = NULL,
              updated_at = now()
@@ -388,6 +422,9 @@ export class PostgresCaptureJobRepository implements CaptureJobRepository {
              SET status = 'queued',
                  worker_id = NULL,
                  last_heartbeat_at = now(),
+                 current_stage = NULL,
+                 progress_percent = NULL,
+                 progress_updated_at = NULL,
                  failure_code = $3,
                  failure_reason = $4,
                  updated_at = now()
@@ -410,6 +447,9 @@ export class PostgresCaptureJobRepository implements CaptureJobRepository {
                  finished_at = now(),
                  duration_ms = $3,
                  last_heartbeat_at = now(),
+                 current_stage = NULL,
+                 progress_percent = NULL,
+                 progress_updated_at = NULL,
                  failure_code = $4,
                  failure_reason = $5,
                  updated_at = now()

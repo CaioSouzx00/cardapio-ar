@@ -120,8 +120,8 @@ export function createApp(
   const adminRoutes = app
     .route("/", authRoutes)
     .route("/", tableRoutes)
-    .route("/", dishRoutes)
-    .route("/", captureRoutes);
+    .route("/", captureRoutes)
+    .route("/", dishRoutes);
 
   void publicRoutes;
   return adminRoutes;

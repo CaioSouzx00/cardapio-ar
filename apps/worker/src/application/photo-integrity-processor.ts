@@ -6,6 +6,7 @@ import {
   type CapturePhotoInput,
   type CapturePhotoReader,
   type CaptureProcessor,
+  type CaptureProgressUpdate,
   type ClaimedCaptureJob,
 } from "../domain/capture-job.js";
 
@@ -44,6 +45,7 @@ export class CaptureValidationProcessor implements CaptureProcessor {
     job: ClaimedCaptureJob;
     photos: readonly CapturePhotoInput[];
     signal: AbortSignal;
+    reportProgress?: (update: CaptureProgressUpdate) => Promise<void>;
   }): Promise<void> {
     assertNotAborted(input.signal);
 
@@ -62,7 +64,13 @@ export class CaptureValidationProcessor implements CaptureProcessor {
       );
     }
 
-    for (const photo of input.photos) {
+    const totalPhotos = input.photos.length;
+    await input.reportProgress?.({
+      stage: "photo_validation",
+      progressPercent: totalPhotos > 0 ? 0 : null,
+    });
+
+    for (const [index, photo] of input.photos.entries()) {
       assertNotAborted(input.signal);
       const bytes = await this.photoReader.read(photo.storageKey);
       if (!bytes) {
@@ -83,6 +91,18 @@ export class CaptureValidationProcessor implements CaptureProcessor {
           "photo_checksum_mismatch",
           `Photo checksum mismatch for slot ${photo.slotKey}`,
         );
+      }
+
+      const verifiedCount = index + 1;
+      if (
+        totalPhotos > 0 &&
+        (verifiedCount === totalPhotos ||
+          verifiedCount % Math.max(1, Math.floor(totalPhotos / 4)) === 0)
+      ) {
+        await input.reportProgress?.({
+          stage: "photo_validation",
+          progressPercent: Math.round((verifiedCount / totalPhotos) * 100),
+        });
       }
     }
 

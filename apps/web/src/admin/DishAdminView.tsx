@@ -1,12 +1,23 @@
-import React from "react";
+import React, { Suspense } from "react";
 import {
   dishCategories,
   type DishCategory,
   type DishDto,
   type DishInput,
+  type DishProcessingStatusDto,
   type TableDto,
 } from "@cardapio/contracts";
+import {
+  formatProcessingDuration,
+  formatProcessingTimestamp,
+} from "../capture/components/CaptureJobStatusCard";
 import { TableAdminSection } from "./TableAdminSection";
+
+const ModelPreviewViewer = React.lazy(() =>
+  import("../capture/components/ModelPreviewViewer").then((module) => ({
+    default: module.ModelPreviewViewer,
+  })),
+);
 
 const categoryNames: Record<DishCategory, string> = {
   entrada: "Entrada",
@@ -24,6 +35,9 @@ type DishAdminViewProps = {
   userEmail: string;
   dishes: DishDto[];
   tables: TableDto[];
+  processingStatuses?: Readonly<Record<string, DishProcessingStatusDto>>;
+  reprocessingDishId?: string | null;
+  reviewingDishId?: string | null;
   tableName: string;
   draft: DishInput;
   editing: string | null;
@@ -39,6 +53,8 @@ type DishAdminViewProps = {
   onCancelEdit: () => void;
   onDeactivateDish: (id: string) => void;
   onOpenCapture: (id: string) => void;
+  onReprocessDish?: (dishId: string, captureId: string) => void;
+  onReviewModel?: (dishId: string | null) => void;
   onLogout: () => void;
 };
 
@@ -46,6 +62,9 @@ export function DishAdminView({
   userEmail,
   dishes,
   tables,
+  processingStatuses = {},
+  reprocessingDishId = null,
+  reviewingDishId = null,
   tableName,
   draft,
   editing,
@@ -61,6 +80,8 @@ export function DishAdminView({
   onCancelEdit,
   onDeactivateDish,
   onOpenCapture,
+  onReprocessDish,
+  onReviewModel,
   onLogout,
 }: DishAdminViewProps) {
   return (
@@ -157,37 +178,176 @@ export function DishAdminView({
             <p>Nenhum prato cadastrado.</p>
           ) : (
             <ul className="dish-list">
-              {dishes.map((dish) => (
-                <li key={dish.id}>
-                  {dish.coverImageUrl && <img src={dish.coverImageUrl} alt="" />}
-                  <div className="dish-info">
-                    <strong>{dish.name}</strong>
-                    <span>
-                      {categoryNames[dish.category]} · {money(dish.priceCents)}
-                      {!dish.active && " · Desativado"}
-                    </span>
-                    <small>{dish.description}</small>
-                  </div>
-                  <div className="dish-actions">
-                    <button type="button" onClick={() => onOpenCapture(dish.id)}>
-                      Capturar 3D
-                    </button>
-                    <button className="secondary" type="button" onClick={() => onEditDish(dish)}>
-                      Editar
-                    </button>
-                    {dish.active && (
-                      <button
-                        className="danger"
-                        type="button"
-                        disabled={busy}
-                        onClick={() => onDeactivateDish(dish.id)}
+              {dishes.map((dish) => {
+                const dishStatus = processingStatuses[dish.id];
+                const job = dishStatus?.processingJob ?? null;
+                const isActiveJob =
+                  job !== null && (job.status === "queued" || job.status === "processing");
+                const isReviewOpen = reviewingDishId === dish.id;
+                const durationLabel = job ? formatProcessingDuration(job.durationMs) : null;
+                const startedAtLabel = job ? formatProcessingTimestamp(job.startedAt) : null;
+                const finishedAtLabel = job ? formatProcessingTimestamp(job.finishedAt) : null;
+
+                return (
+                  <li key={dish.id}>
+                    {dish.coverImageUrl && <img src={dish.coverImageUrl} alt="" />}
+                    <div className="dish-info">
+                      <strong>{dish.name}</strong>
+                      <span>
+                        {categoryNames[dish.category]} · {money(dish.priceCents)}
+                        {!dish.active && " · Desativado"}
+                      </span>
+                      <small>{dish.description}</small>
+                    </div>
+
+                    {job && (
+                      <div
+                        className={`dish-job-summary status-${job.status}`}
+                        role="status"
+                        aria-live="polite"
+                        data-job-id={job.id}
                       >
-                        Desativar
-                      </button>
+                        <div className="job-status-header">
+                          <span className={`job-status-badge status-${job.status}`}>
+                            {job.statusLabel}
+                          </span>
+                          {durationLabel && (
+                            <span className="job-status-duration">Duração: {durationLabel}</span>
+                          )}
+                        </div>
+                        <p className="job-status-message">{job.statusMessage}</p>
+
+                        {isActiveJob && (
+                          <div className="job-progress-box">
+                            {job.currentStageLabel && (
+                              <p className="job-status-meta">
+                                <strong>Etapa:</strong> {job.currentStageLabel}
+                              </p>
+                            )}
+                            {job.status === "processing" && job.progressPercent !== null ? (
+                              <div className="job-real-progress">
+                                <div className="job-real-progress-head">
+                                  <span>Progresso reportado</span>
+                                  <strong>{job.progressPercent}%</strong>
+                                </div>
+                                <progress max={100} value={job.progressPercent} />
+                              </div>
+                            ) : (
+                              <p className="job-status-meta">
+                                Sem percentual informado pelo worker nesta etapa.
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        {(startedAtLabel || finishedAtLabel) && (
+                          <p className="job-status-meta">
+                            {startedAtLabel ? `Início: ${startedAtLabel}` : ""}
+                            {startedAtLabel && finishedAtLabel ? " · " : ""}
+                            {finishedAtLabel ? `Término: ${finishedAtLabel}` : ""}
+                          </p>
+                        )}
+
+                        {job.status === "failed" && (
+                          <div className="job-failure-box">
+                            {job.failureReason && (
+                              <p className="job-status-error" role="alert">
+                                Motivo da falha: {job.failureReason}
+                              </p>
+                            )}
+                            {job.nextStepMessage && (
+                              <p className="job-status-next-step">{job.nextStepMessage}</p>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="job-status-actions">
+                          {job.status === "succeeded" && job.modelArtifact && onReviewModel && (
+                            <button
+                              type="button"
+                              onClick={() => onReviewModel(isReviewOpen ? null : dish.id)}
+                            >
+                              {isReviewOpen ? "Fechar revisão 3D" : "Revisar modelo 3D"}
+                            </button>
+                          )}
+                          {job.status === "failed" &&
+                            dishStatus?.latestCaptureId &&
+                            onReprocessDish && (
+                              <button
+                                type="button"
+                                className={
+                                  job.nextAction === "retry_processing" ? undefined : "secondary"
+                                }
+                                disabled={reprocessingDishId === dish.id}
+                                onClick={() =>
+                                  onReprocessDish(dish.id, dishStatus.latestCaptureId!)
+                                }
+                              >
+                                {reprocessingDishId === dish.id
+                                  ? "Reenviando…"
+                                  : "Tentar novamente"}
+                              </button>
+                            )}
+                          {job.status === "failed" && (
+                            <button
+                              type="button"
+                              className={
+                                job.nextAction === "retake_capture" ? undefined : "secondary"
+                              }
+                              onClick={() => onOpenCapture(dish.id)}
+                            >
+                              Refazer captura
+                            </button>
+                          )}
+                        </div>
+
+                        {isReviewOpen && job.modelArtifact && (
+                          <div className="model-artifact-summary">
+                            <div className="model-artifact-metrics">
+                              <span>
+                                Polígonos: {job.modelArtifact.triangleCount.toLocaleString("pt-BR")}
+                              </span>
+                              <span>Versão: v{job.modelArtifact.artifactVersion}</span>
+                              <span>
+                                {job.modelArtifact.eligibleForPublish
+                                  ? "Elegível para publicação"
+                                  : "Não elegível"}
+                              </span>
+                            </div>
+                            <Suspense
+                              fallback={<p className="job-status-meta">Carregando viewer 3D…</p>}
+                            >
+                              <ModelPreviewViewer
+                                downloadUrl={job.modelArtifact.downloadUrl}
+                                dishLabel={`Modelo 3D de ${dish.name}`}
+                              />
+                            </Suspense>
+                          </div>
+                        )}
+                      </div>
                     )}
-                  </div>
-                </li>
-              ))}
+
+                    <div className="dish-actions">
+                      <button type="button" onClick={() => onOpenCapture(dish.id)}>
+                        Capturar 3D
+                      </button>
+                      <button className="secondary" type="button" onClick={() => onEditDish(dish)}>
+                        Editar
+                      </button>
+                      {dish.active && (
+                        <button
+                          className="danger"
+                          type="button"
+                          disabled={busy}
+                          onClick={() => onDeactivateDish(dish.id)}
+                        >
+                          Desativar
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>

@@ -6,6 +6,7 @@ import re
 import shutil
 import uuid
 from pathlib import Path
+from typing import Callable
 
 from PIL import Image, UnidentifiedImageError
 
@@ -45,6 +46,7 @@ class LocalPhotoStorageClient:
         self,
         photos: tuple[InputPhoto, ...],
         dest_dir: Path,
+        on_progress: Callable[[int, int], None] | None = None,
     ) -> list[StagedPhoto]:
         if len(photos) < _MIN_TOTAL_PHOTOS or len(photos) > _MAX_TOTAL_PHOTOS:
             raise InvalidInputError(
@@ -57,7 +59,8 @@ class LocalPhotoStorageClient:
         dest_resolved = dest_dir.resolve()
         dest_resolved.mkdir(parents=True, exist_ok=True)
 
-        for photo in photos:
+        total_photos = len(photos)
+        for index, photo in enumerate(photos, start=1):
             if not _SAFE_STORAGE_KEY_RE.match(photo.storage_key):
                 raise InvalidInputError(
                     "invalid_storage_key",
@@ -114,6 +117,8 @@ class LocalPhotoStorageClient:
 
             group_counts[photo.angle_group] += 1
             staged.append(StagedPhoto(photo=photo, local_path=staged_path))
+            if on_progress is not None:
+                on_progress(index, total_photos)
 
         for group, minimum in _MIN_GROUP_COUNTS.items():
             if group_counts[group] < minimum:

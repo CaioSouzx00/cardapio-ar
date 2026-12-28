@@ -86,11 +86,47 @@ class PhotogrammetryPipeline:
                 stage_start = time.monotonic()
                 check_deadline(deadline, current_stage)
                 enforce_memory_budget(config.max_memory_mb, current_stage)
-                staged_photos = self._storage_client.fetch_to_workspace(manifest.photos, photos_dir)
+                total_photos = len(manifest.photos)
+                _emit_telemetry(
+                    "photogrammetry.stage_changed",
+                    jobId=manifest.job_id,
+                    stage="ingest",
+                    progressPercent=0 if total_photos > 0 else None,
+                )
+                step_stride = max(1, total_photos // 4) if total_photos > 0 else 1
+
+                def _on_ingest_progress(completed: int, total: int) -> None:
+                    if total <= 0:
+                        return
+                    if completed == total or completed % step_stride == 0:
+                        _emit_telemetry(
+                            "photogrammetry.stage_changed",
+                            jobId=manifest.job_id,
+                            stage="ingest",
+                            progressPercent=int(round((completed / total) * 100)),
+                        )
+
+                try:
+                    staged_photos = self._storage_client.fetch_to_workspace(
+                        manifest.photos,
+                        photos_dir,
+                        on_progress=_on_ingest_progress,
+                    )
+                except TypeError:
+                    staged_photos = self._storage_client.fetch_to_workspace(
+                        manifest.photos,
+                        photos_dir,
+                    )
                 stage_durations["ingest"] = _elapsed_ms(stage_start)
 
                 # Stage 2: photogrammetry reconstruction
                 current_stage = "photogrammetry"
+                _emit_telemetry(
+                    "photogrammetry.stage_changed",
+                    jobId=manifest.job_id,
+                    stage=current_stage,
+                    progressPercent=None,
+                )
                 stage_start = time.monotonic()
                 raw_mesh = self._engine.reconstruct(staged_photos, work_dir, config, deadline)
                 engine_version = raw_mesh.engine_version
@@ -99,6 +135,12 @@ class PhotogrammetryPipeline:
 
                 # Stage 3-5: mesh cleanup, decimation, UV/texture generation + export + optimization
                 current_stage = "mesh_optimize"
+                _emit_telemetry(
+                    "photogrammetry.stage_changed",
+                    jobId=manifest.job_id,
+                    stage=current_stage,
+                    progressPercent=None,
+                )
                 stage_start = time.monotonic()
                 processed = self._mesh_optimizer.optimize_to_glb(
                     raw_mesh,
@@ -113,6 +155,12 @@ class PhotogrammetryPipeline:
                 stage_durations["mesh_optimize"] = _elapsed_ms(stage_start)
 
                 current_stage = "compress_export"
+                _emit_telemetry(
+                    "photogrammetry.stage_changed",
+                    jobId=manifest.job_id,
+                    stage=current_stage,
+                    progressPercent=None,
+                )
                 stage_start = time.monotonic()
                 final_glb = work_dir / "final_mobile.glb"
                 compression, validation, post_tools = self._post_processor.compress_and_validate(
@@ -164,6 +212,12 @@ class PhotogrammetryPipeline:
 
                 # Stage 6-7: strict validation & size/quality gate
                 current_stage = "validate"
+                _emit_telemetry(
+                    "photogrammetry.stage_changed",
+                    jobId=manifest.job_id,
+                    stage=current_stage,
+                    progressPercent=None,
+                )
                 stage_start = time.monotonic()
                 check_deadline(deadline, current_stage)
                 within_target = byte_size <= config.target_max_bytes
@@ -217,6 +271,12 @@ class PhotogrammetryPipeline:
 
                 # Stage 8: atomic immutable artifact write
                 current_stage = "store"
+                _emit_telemetry(
+                    "photogrammetry.stage_changed",
+                    jobId=manifest.job_id,
+                    stage=current_stage,
+                    progressPercent=None,
+                )
                 stage_start = time.monotonic()
                 check_deadline(deadline, current_stage)
                 sha256_hex, stored_bytes = self._artifact_store.store_immutable(

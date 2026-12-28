@@ -505,6 +505,77 @@ button:disabled {
   color: #48564c;
   font-size: 0.9rem;
 }
+.job-status-message {
+  margin: 0;
+  color: #1f2e24;
+  font-size: 0.92rem;
+}
+.job-status-next-step {
+  margin: 0;
+  color: #245b38;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+.job-progress-box,
+.job-failure-box {
+  display: grid;
+  gap: 0.35rem;
+}
+.job-real-progress {
+  display: grid;
+  gap: 0.25rem;
+}
+.job-real-progress-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.84rem;
+  color: #1f2e24;
+}
+.job-real-progress progress {
+  width: 100%;
+  height: 0.55rem;
+  accent-color: #245b38;
+}
+.job-timestamps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 1.1rem;
+  margin: 0;
+  font-size: 0.82rem;
+  color: #47574c;
+}
+.job-timestamps div {
+  display: flex;
+  gap: 0.3rem;
+}
+.job-timestamps dt {
+  font-weight: 600;
+}
+.job-timestamps dd {
+  margin: 0;
+}
+.job-status-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.dish-job-summary {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 0.45rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: 0.7rem;
+  border: 1px solid #dce4dc;
+  background: #f9fbf9;
+}
+.dish-job-summary.status-failed {
+  border-color: #e5b3b3;
+  background: #fdf3f3;
+}
+.dish-job-summary.status-succeeded {
+  border-color: #b8d3bf;
+  background: #eef6f0;
+}
 
 .capture-camera-stage {
   display: grid;

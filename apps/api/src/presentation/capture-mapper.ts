@@ -1,10 +1,17 @@
 import {
+  describeCaptureJobPresentation,
   evaluateCaptureProtocol,
   type CaptureModelArtifactDto,
   type CaptureProcessingJobDto,
   type CaptureSessionDto,
+  type DishProcessingStatusDto,
 } from "@cardapio/contracts";
-import type { CaptureModelArtifact, CaptureProcessingJob, DishCapture } from "../domain/capture.js";
+import type {
+  CaptureModelArtifact,
+  CaptureProcessingJob,
+  DishCapture,
+  DishProcessingStatus,
+} from "../domain/capture.js";
 
 export function toCaptureModelArtifactDto(artifact: CaptureModelArtifact): CaptureModelArtifactDto {
   return {
@@ -36,11 +43,39 @@ export function toCaptureModelArtifactDto(artifact: CaptureModelArtifact): Captu
 }
 
 export function toCaptureProcessingJobDto(job: CaptureProcessingJob): CaptureProcessingJobDto {
+  const modelArtifact = job.modelArtifact ? toCaptureModelArtifactDto(job.modelArtifact) : null;
+  const presentation = describeCaptureJobPresentation({
+    status: job.status,
+    failureCode: job.failureCode,
+    failureReason: job.failureReason,
+    currentStage: job.currentStage,
+    hasModelArtifact: modelArtifact !== null,
+  });
+
+  const isProcessing = job.status === "processing";
+  const progressPercent =
+    isProcessing &&
+    job.progressPercent !== null &&
+    Number.isInteger(job.progressPercent) &&
+    job.progressPercent >= 0 &&
+    job.progressPercent <= 100
+      ? job.progressPercent
+      : null;
+
   return {
     id: job.id,
     captureId: job.captureId,
     dishId: job.dishId,
     status: job.status,
+    statusLabel: presentation.statusLabel,
+    statusMessage: presentation.statusMessage,
+    nextAction: presentation.nextAction,
+    nextStepMessage: presentation.nextStepMessage,
+    currentStage: isProcessing ? job.currentStage : null,
+    currentStageLabel: presentation.currentStageLabel,
+    progressPercent,
+    progressUpdatedAt:
+      isProcessing && job.progressUpdatedAt ? job.progressUpdatedAt.toISOString() : null,
     attemptCount: job.attemptCount,
     maxAttempts: job.maxAttempts,
     queuedAt: job.queuedAt.toISOString(),
@@ -48,10 +83,20 @@ export function toCaptureProcessingJobDto(job: CaptureProcessingJob): CapturePro
     lastHeartbeatAt: job.lastHeartbeatAt ? job.lastHeartbeatAt.toISOString() : null,
     finishedAt: job.finishedAt ? job.finishedAt.toISOString() : null,
     durationMs: job.durationMs,
-    failureCode: job.failureCode,
-    failureReason: job.failureReason,
+    failureCode: job.status === "failed" ? job.failureCode : null,
+    failureReason: presentation.failureReason,
     updatedAt: job.updatedAt.toISOString(),
-    modelArtifact: job.modelArtifact ? toCaptureModelArtifactDto(job.modelArtifact) : null,
+    modelArtifact,
+  };
+}
+
+export function toDishProcessingStatusDto(entry: DishProcessingStatus): DishProcessingStatusDto {
+  return {
+    dishId: entry.dishId,
+    latestCaptureId: entry.latestCaptureId,
+    captureStatus: entry.captureStatus,
+    photoCount: entry.photoCount,
+    processingJob: entry.processingJob ? toCaptureProcessingJobDto(entry.processingJob) : null,
   };
 }
 

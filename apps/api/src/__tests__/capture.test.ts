@@ -4,11 +4,18 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
-import { CAPTURE_REQUIRED_SLOTS, evaluateCaptureProtocol } from "@cardapio/contracts";
+import {
+  canTransitionCaptureJobStatus,
+  assertValidCaptureJobTransition,
+  CAPTURE_REQUIRED_SLOTS,
+  evaluateCaptureProtocol,
+} from "@cardapio/contracts";
 import { createApp } from "../app.js";
 import { sanitizeAndInspectCaptureImage } from "../application/image-sanitizer.js";
 import { hashPassword } from "../application/password.js";
 import { CaptureDomainError, type CaptureModelArtifact } from "../domain/capture.js";
+import { PostgresDishRepository } from "../infrastructure/postgres-dish-repository.js";
+import type { DishRepository } from "../domain/dish.js";
 import { LocalModelStorage } from "../infrastructure/local-model-storage.js";
 import { LocalPhotoStorage } from "../infrastructure/local-photo-storage.js";
 import {
@@ -31,10 +38,25 @@ let testPasswordHash = "";
 let tempStorageDir = "";
 let tempModelDir = "";
 
-function buildCaptureTestApp(options?: { failQueueDispatch?: boolean }) {
+function buildCaptureTestApp(options?: { failQueueDispatch?: boolean; withDishRepo?: boolean }) {
   const captureRepository = new InMemoryCaptureRepo();
   const outboxDispatcher = new FakeOutboxDispatcher(captureRepository);
   outboxDispatcher.shouldFail = options?.failQueueDispatch ?? false;
+
+  const stubDishRepo: DishRepository | undefined = options?.withDishRepo
+    ? ({
+        list: async () => [],
+        findById: async () => null,
+        create: async () => {
+          throw new Error("unused");
+        },
+        update: async () => null,
+        deactivate: async () => "not_found",
+      } satisfies Pick<
+        PostgresDishRepository,
+        "list" | "findById" | "create" | "update" | "deactivate"
+      >)
+    : undefined;
 
   const app = createApp(
     new InMemoryAuthRepo(testPasswordHash),
@@ -44,7 +66,7 @@ function buildCaptureTestApp(options?: { failQueueDispatch?: boolean }) {
       authEncryptionKey: TEST_AUTH_KEY,
       trustProxy: false,
     },
-    undefined,
+    stubDishRepo,
     undefined,
     {
       captureRepository,
@@ -523,5 +545,122 @@ describe("capture API endpoints, authorization, and authoritative submission gat
     assert.equal(reprocessedBody.processingJob?.status, "queued");
     assert.equal(reprocessedBody.processingJob?.modelArtifact?.artifactVersion, 2);
     assert.equal(outboxDispatcher.dispatched.length, 2);
+  });
+
+  it("validates job state transitions, exposes authorized dish processing status endpoints, and strips internal paths/stacks", async () => {
+    assert.equal(canTransitionCaptureJobStatus("queued", "processing"), true);
+    assert.equal(canTransitionCaptureJobStatus("queued", "failed"), true);
+    assert.equal(canTransitionCaptureJobStatus("queued", "succeeded"), false);
+    assert.equal(canTransitionCaptureJobStatus("processing", "succeeded"), true);
+    assert.equal(canTransitionCaptureJobStatus("processing", "failed"), true);
+    assert.equal(canTransitionCaptureJobStatus("processing", "queued"), true);
+    assert.equal(canTransitionCaptureJobStatus("processing", "processing"), false);
+    assert.equal(
+      canTransitionCaptureJobStatus("processing", "processing", { allowStaleReclaim: true }),
+      true,
+    );
+    assert.equal(canTransitionCaptureJobStatus("succeeded", "failed"), false);
+    assert.equal(canTransitionCaptureJobStatus("failed", "processing"), false);
+    assert.throws(() => assertValidCaptureJobTransition("queued", "succeeded"));
+
+    const { app, captureRepository } = buildCaptureTestApp({ withDishRepo: true });
+    const cookieA = await loginTestUser(app, "a@example.test");
+    const cookieB = await loginTestUser(app, "b@example.test");
+
+    const unauthList = await app.request("/admin/dishes/processing-status");
+    assert.equal(unauthList.status, 401);
+
+    const invalidDishStatus = await app.request("/admin/dishes/not-a-uuid/processing-status", {
+      headers: { Cookie: cookieA },
+    });
+    assert.equal(invalidDishStatus.status, 400);
+
+    const crossTenantDishStatus = await app.request(`/admin/dishes/${DISH_B}/processing-status`, {
+      headers: { Cookie: cookieA },
+    });
+    assert.equal(crossTenantDishStatus.status, 404);
+
+    // Create and submit a full capture for DISH_A
+    const createRes = await app.request(`/admin/dishes/${DISH_A}/captures`, {
+      method: "POST",
+      headers: { Origin: TEST_ORIGIN, Cookie: cookieA, "Content-Type": "application/json" },
+      body: JSON.stringify({ protocolVersion: "v1" }),
+    });
+    const draft = (await createRes.json()) as { id: string };
+    const jpegBytes = makeSyntheticJpeg(1280, 720);
+    for (const slot of CAPTURE_REQUIRED_SLOTS) {
+      const putRes = await uploadSlotRequest(app, cookieA, DISH_A, draft.id, slot, jpegBytes);
+      assert.equal(putRes.status, 200);
+    }
+    const submitRes = await app.request(`/admin/dishes/${DISH_A}/captures/${draft.id}/submit`, {
+      method: "POST",
+      headers: { Origin: TEST_ORIGIN, Cookie: cookieA },
+    });
+    assert.equal(submitRes.status, 200);
+
+    // Simulate processing with real stage and null progress (engine does not report %)
+    const job = captureRepository.jobs.get(draft.id)!;
+    job.status = "processing";
+    job.workerId = "internal-worker-secret-host-99";
+    job.startedAt = new Date("2026-12-26T10:00:00.000Z");
+    job.currentStage = "photogrammetry";
+    job.progressPercent = null;
+    job.progressUpdatedAt = new Date("2026-12-26T10:00:05.000Z");
+
+    const dishStatusRes = await app.request(`/admin/dishes/${DISH_A}/processing-status`, {
+      headers: { Cookie: cookieA },
+    });
+    assert.equal(dishStatusRes.status, 200);
+    const dishStatusBody = (await dishStatusRes.json()) as {
+      dishId: string;
+      latestCaptureId: string;
+      processingJob: Record<string, unknown>;
+    };
+    assert.equal(dishStatusBody.dishId, DISH_A);
+    assert.equal(dishStatusBody.latestCaptureId, draft.id);
+    assert.equal(dishStatusBody.processingJob.status, "processing");
+    assert.equal(dishStatusBody.processingJob.currentStage, "photogrammetry");
+    assert.equal(dishStatusBody.processingJob.currentStageLabel, "Reconstrução 3D (fotogrametria)");
+    assert.equal(dishStatusBody.processingJob.progressPercent, null);
+    assert.equal("workerId" in dishStatusBody.processingJob, false);
+
+    // Simulate failed job containing sensitive internal path/stack/connection string in DB
+    job.status = "failed";
+    job.currentStage = null;
+    job.progressPercent = null;
+    job.finishedAt = new Date("2026-12-26T10:01:00.000Z");
+    job.durationMs = 60_000;
+    job.failureCode = "unexpected_unmapped_code";
+    job.failureReason =
+      "Error: ENOENT C:\\secret\\key.pem at Worker.run (/app/src/worker.ts:42:5) redis://user:pass@127.0.0.1:6379";
+
+    const listRes = await app.request("/admin/dishes/processing-status", {
+      headers: { Cookie: cookieA },
+    });
+    assert.equal(listRes.status, 200);
+    const listBody = (await listRes.json()) as Array<{
+      dishId: string;
+      processingJob: {
+        status: string;
+        failureReason: string | null;
+        nextAction: string;
+        nextStepMessage: string | null;
+      } | null;
+    }>;
+    assert.equal(listBody.length, 1);
+    assert.equal(listBody[0]!.dishId, DISH_A);
+    const failedJob = listBody[0]!.processingJob!;
+    assert.equal(failedJob.status, "failed");
+    assert.equal(failedJob.failureReason?.includes("C:\\secret"), false);
+    assert.equal(failedJob.failureReason?.includes("/app/src"), false);
+    assert.equal(failedJob.failureReason?.includes("redis://"), false);
+    assert.equal(failedJob.nextAction, "retry_processing");
+    assert.ok(failedJob.nextStepMessage);
+
+    // Tenant B still cannot read DISH_A job
+    const crossTenantJob = await app.request(`/admin/dishes/${DISH_A}/captures/${draft.id}/job`, {
+      headers: { Cookie: cookieB },
+    });
+    assert.equal(crossTenantJob.status, 404);
   });
 });

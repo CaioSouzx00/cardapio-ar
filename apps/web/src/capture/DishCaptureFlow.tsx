@@ -73,6 +73,7 @@ export function DishCaptureFlow({
           onChangePrepChecks={session.setPrepChecks}
           photoCount={session.photoList.length}
           submittedHistory={session.submittedHistory}
+          reprocessingCaptureId={session.reprocessingCaptureId}
           onRefreshJobs={() => void session.refreshActiveJobs()}
           onReprocessCapture={(captureId) => void session.reprocessCapture(captureId)}
           onStartCamera={() => {
@@ -131,8 +132,10 @@ export function DishCaptureFlow({
           </p>
           <CaptureJobStatusCard
             job={session.lastSubmitted.processingJob}
+            reprocessing={session.reprocessingCaptureId === session.lastSubmitted.id}
             onRefresh={() => void session.refreshActiveJobs()}
             onReprocess={() => void session.reprocessCapture(session.lastSubmitted!.id)}
+            onRetakeCapture={session.startFreshCapture}
           />
           <div className="actions">
             <button type="button" onClick={onBack}>

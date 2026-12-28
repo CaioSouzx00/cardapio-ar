@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { CaptureProcessingJobDto } from "./capture-job.js";
+import { captureProcessingJobDtoSchema, type CaptureProcessingJobDto } from "./capture-job.js";
 import {
   CAPTURE_PROTOCOL_VERSION,
   captureAngleGroups,
@@ -10,6 +10,7 @@ import {
 
 export const captureStatuses = ["draft", "submitted", "archived"] as const;
 export type CaptureStatus = (typeof captureStatuses)[number];
+export const captureStatusSchema = z.enum(captureStatuses);
 
 export const captureOrientations = ["portrait", "landscape", "square"] as const;
 export type CaptureOrientation = (typeof captureOrientations)[number];
@@ -90,3 +91,15 @@ export type CaptureSessionDto = {
   validation: CaptureValidationResult;
   processingJob: CaptureProcessingJobDto | null;
 };
+
+export const dishProcessingStatusDtoSchema = z
+  .object({
+    dishId: z.string().uuid(),
+    latestCaptureId: z.string().uuid().nullable(),
+    captureStatus: captureStatusSchema.nullable(),
+    photoCount: z.number().int().min(0),
+    processingJob: captureProcessingJobDtoSchema.nullable(),
+  })
+  .strict();
+
+export type DishProcessingStatusDto = z.infer<typeof dishProcessingStatusDtoSchema>;

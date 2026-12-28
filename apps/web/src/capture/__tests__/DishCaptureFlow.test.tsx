@@ -11,6 +11,7 @@ import type { LocalDraftPhoto } from "../services/draft-storage";
 import {
   createFakeCaptureApi,
   makeDraftPhoto,
+  makeProcessingJobDto,
   MemoryDraftStore,
   mockCameraEnvironment,
   TEST_DISH,
@@ -216,7 +217,7 @@ describe("DishCaptureFlow mobile-first guided capture", () => {
     expect(store.removed).toBe(false);
   });
 
-  it("polls processing job status asynchronously after submit and renders completion or failure details", async () => {
+  it("polls processing job status asynchronously after submit without fabricating percentages", async () => {
     const store = new MemoryDraftStore();
     const photos: Record<string, LocalDraftPhoto> = {};
     for (const slot of CAPTURE_REQUIRED_SLOTS) photos[slot.slotKey] = makeDraftPhoto(slot.slotKey);
@@ -234,41 +235,37 @@ describe("DishCaptureFlow mobile-first guided capture", () => {
     api.getCaptureProcessingJob = vi.fn(async (): Promise<CaptureProcessingJobDto> => {
       pollStep += 1;
       if (pollStep === 1) {
-        return {
-          id: "77777777-7777-4777-8777-000000000001",
-          captureId: "55555555-5555-4555-8555-000000000001",
-          dishId: TEST_DISH.id,
+        return makeProcessingJobDto({
           status: "processing",
+          currentStage: "photogrammetry",
+          progressPercent: null,
           attemptCount: 1,
-          maxAttempts: 5,
-          queuedAt: "2026-12-25T12:10:00.000Z",
           startedAt: "2026-12-25T12:10:01.000Z",
           lastHeartbeatAt: "2026-12-25T12:10:02.000Z",
-          finishedAt: null,
-          durationMs: null,
-          failureCode: null,
-          failureReason: null,
           updatedAt: "2026-12-25T12:10:02.000Z",
-          modelArtifact: null,
-        };
+        });
       }
-      return {
-        id: "77777777-7777-4777-8777-000000000001",
-        captureId: "55555555-5555-4555-8555-000000000001",
-        dishId: TEST_DISH.id,
+      if (pollStep === 2) {
+        return makeProcessingJobDto({
+          status: "processing",
+          currentStage: "ingest",
+          progressPercent: 75,
+          progressUpdatedAt: "2026-12-25T12:10:02.500Z",
+          attemptCount: 1,
+          startedAt: "2026-12-25T12:10:01.000Z",
+          lastHeartbeatAt: "2026-12-25T12:10:02.500Z",
+          updatedAt: "2026-12-25T12:10:02.500Z",
+        });
+      }
+      return makeProcessingJobDto({
         status: "succeeded",
         attemptCount: 1,
-        maxAttempts: 5,
-        queuedAt: "2026-12-25T12:10:00.000Z",
         startedAt: "2026-12-25T12:10:01.000Z",
         lastHeartbeatAt: "2026-12-25T12:10:03.000Z",
         finishedAt: "2026-12-25T12:10:03.000Z",
         durationMs: 2400,
-        failureCode: null,
-        failureReason: null,
         updatedAt: "2026-12-25T12:10:03.000Z",
-        modelArtifact: null,
-      };
+      });
     });
 
     render(
@@ -287,15 +284,21 @@ describe("DishCaptureFlow mobile-first guided capture", () => {
 
     await waitFor(() => expect(screen.getByText("Na fila")).toBeTruthy());
     await waitFor(() => expect(screen.getByText("Processando")).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByText("Sem percentual informado pelo worker nesta etapa.")).toBeTruthy(),
+    );
+    await waitFor(() => expect(screen.getByText("75%")).toBeTruthy());
     await waitFor(() => expect(screen.getByText("Concluído")).toBeTruthy());
     expect(screen.getByText("Duração: 2.4 s")).toBeTruthy();
+    expect(screen.getByText("Início")).toBeTruthy();
+    expect(screen.getByText("Término")).toBeTruthy();
 
     const callsAtCompletion = vi.mocked(api.getCaptureProcessingJob).mock.calls.length;
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(vi.mocked(api.getCaptureProcessingJob).mock.calls.length).toBe(callsAtCompletion);
   });
 
-  it("displays failed processing job status and failure reason in submitted capture history", async () => {
+  it("displays failed processing job status, clear next step, and retry/retake actions in history", async () => {
     const api = createFakeCaptureApi();
     api.listDishCaptures = vi.fn(
       async (): Promise<CaptureSessionDto[]> => [
@@ -322,14 +325,12 @@ describe("DishCaptureFlow mobile-first guided capture", () => {
               top: { captured: 2, required: 2, missingSlots: [] },
             },
           },
-          processingJob: {
+          processingJob: makeProcessingJobDto({
             id: "77777777-7777-4777-8777-000000000009",
             captureId: "55555555-5555-4555-8555-000000000009",
-            dishId: TEST_DISH.id,
             status: "failed",
             attemptCount: 5,
             maxAttempts: 5,
-            queuedAt: "2026-12-25T12:10:00.000Z",
             startedAt: "2026-12-25T12:10:01.000Z",
             lastHeartbeatAt: "2026-12-25T12:15:00.000Z",
             finishedAt: "2026-12-25T12:15:00.000Z",
@@ -337,8 +338,7 @@ describe("DishCaptureFlow mobile-first guided capture", () => {
             failureCode: "processing_timeout",
             failureReason: "O processamento excedeu o tempo limite configurado.",
             updatedAt: "2026-12-25T12:15:00.000Z",
-            modelArtifact: null,
-          },
+          }),
         },
       ],
     );
@@ -357,9 +357,14 @@ describe("DishCaptureFlow mobile-first guided capture", () => {
     expect(
       screen.getByText("Motivo da falha: O processamento excedeu o tempo limite configurado."),
     ).toBeTruthy();
+    expect(screen.getByText(/Próximo passo:/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Refazer captura" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    await waitFor(() => expect(api.reprocessCapture).toHaveBeenCalledTimes(1));
   });
 
-  it("renders model artifact metrics, eligibility, and allows requesting reprocessing", async () => {
+  it("renders model artifact metrics, eligibility, and model review action on success", async () => {
     const api = createFakeCaptureApi();
     api.listDishCaptures = vi.fn(
       async (): Promise<CaptureSessionDto[]> => [
@@ -386,20 +391,16 @@ describe("DishCaptureFlow mobile-first guided capture", () => {
               top: { captured: 2, required: 2, missingSlots: [] },
             },
           },
-          processingJob: {
+          processingJob: makeProcessingJobDto({
             id: "77777777-7777-4777-8777-000000000010",
             captureId: "55555555-5555-4555-8555-000000000010",
-            dishId: TEST_DISH.id,
             status: "succeeded",
             attemptCount: 1,
             maxAttempts: 5,
-            queuedAt: "2026-12-25T12:10:00.000Z",
             startedAt: "2026-12-25T12:10:01.000Z",
             lastHeartbeatAt: "2026-12-25T12:10:15.000Z",
             finishedAt: "2026-12-25T12:10:15.000Z",
             durationMs: 14_000,
-            failureCode: null,
-            failureReason: null,
             updatedAt: "2026-12-25T12:10:15.000Z",
             modelArtifact: {
               id: "99999999-9999-4999-8999-000000000010",
@@ -475,7 +476,7 @@ describe("DishCaptureFlow mobile-first guided capture", () => {
               downloadUrl: `/api/admin/dishes/${TEST_DISH.id}/captures/55555555-5555-4555-8555-000000000010/model`,
               createdAt: "2026-12-25T12:10:15.000Z",
             },
-          },
+          }),
         },
       ],
     );
@@ -493,7 +494,7 @@ describe("DishCaptureFlow mobile-first guided capture", () => {
     expect(screen.getByText(/Tamanho: 2\.38 MB/i)).toBeTruthy();
     expect(screen.getByText(/Pipeline: v1\.0\.0 \(colmap_openmvs\)/i)).toBeTruthy();
     expect(screen.getByText("Meshopt")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Visualizar modelo 3D" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Revisar modelo 3D" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Reprocessar" }));
     await waitFor(() => expect(api.reprocessCapture).toHaveBeenCalledTimes(1));
