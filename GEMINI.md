@@ -43,13 +43,13 @@ After editing:
 ## 3. Verified stack
 
 - pnpm workspaces · Node 22 · pnpm 10.12.4 (pinned) · strict TypeScript.
-- `apps/web`: React 19, Vite 6, Hono RPC client. UI copy in pt-BR.
-- `apps/api`: Hono on Node, `pg` with raw parameterized SQL, BullMQ outbox dispatch.
-- `apps/worker`: outbox relay + BullMQ consumer, spawns the Python pipeline.
+- `apps/web`: React 19, Vite 6, single `hc<ApiType>` RPC client (`shared/api/client.ts`). UI copy in pt-BR.
+- `apps/api`: Hono on Node, `pg` with raw parameterized SQL, BullMQ outbox dispatch, Zod env config.
+- `apps/worker`: outbox relay (`OutboxPoller`) + BullMQ consumer, spawns the Python pipeline, Zod env config.
 - `apps/photogrammetry-worker`: Python GLB pipeline (domain / ports / infrastructure).
-- `packages/contracts`: Zod schemas + inferred types. Single source of truth for payloads.
+- `packages/contracts`: domain-split Zod schemas + `z.infer` types (DTOs, payloads, `ApiErrorCode`). Single source of truth for payloads.
 - PostgreSQL 17 + Redis 7 via `infra/docker/docker-compose.yml`. Migrations in `apps/api/migrations/`.
-- Tooling: Biome (format), ESLint 9 flat + typescript-eslint recommended (`--max-warnings 0`), CI in `.github/workflows/ci.yml`.
+- Tooling: Biome (format), ESLint 9 flat + typescript-eslint recommended + `no-restricted-imports` boundaries (`--max-warnings 0`), CI in `.github/workflows/ci.yml`.
 - NOT in the stack (do not add without approved ADR): ORMs (Drizzle, Prisma…), Kafka, microservices, Kubernetes, DI containers, new queues/caches.
 
 If the code differs from this section, report it. Update this section only with verified facts.
@@ -58,33 +58,41 @@ If the code differs from this section, report it. Update this section only with 
 
 API (`apps/api/src`):
 
-- `index.ts` — composition root: config, concrete adapters, server start/shutdown.
-- `app.ts` — builds the Hono app from injected dependencies.
-- `presentation/` — HTTP only: parse/validate input, call use case, map DTO, map errors.
-- `application/` — use cases. Depends on domain interfaces only.
-- `domain/` — types, invariants, repository/port interfaces. No `hono`, `pg`, `bullmq`, `fs`.
-- `infrastructure/` — Postgres/storage/queue adapters. All SQL and row mapping live here.
+- `main.ts` — composition root: loads `config.ts`, builds concrete adapters, server start/shutdown.
+- `config.ts` — Zod env schema → immutable typed `AppConfig`.
+- `app.ts` — builds the Hono app from required `AppDependencies`.
+- `api-type.ts` — type-only `ApiType` export for `@cardapio/api/client`.
+- `shared/` — `http/` (guards, error mapper, params), `logging/`, `errors/`, `cache/`, `db/`.
+- `modules/<feature>/` — vertical modules (`auth`, `dishes`, `tables`, `captures`, `models`, `health`) with internal `domain/`, `application/`, `infrastructure/`, `http/`, and minimal `index.ts` public entrypoints when cross-module types are needed.
+
+Worker (`apps/worker/src`):
+
+- `main.ts` & `config.ts` — composition root and Zod env config (`CAPTURE_STORAGE_DIR`, `MODEL_STORAGE_DIR`, `PHOTOGRAMMETRY_MODULE_ROOT` required; never `../../api/...`).
+- `domain/`, `application/` (`outbox-relay`, `outbox-poller`, `capture-job-processor`, `backoff`, `failure-reason`), `infrastructure/` (`postgres/`, `photogrammetry/`), `shared/logging/`.
 
 Hard boundaries:
 
-- `domain` imports nothing from `application`, `infrastructure`, `presentation`, or frameworks.
-- `application` never imports `infrastructure` or `presentation`.
-- `presentation` never imports `infrastructure` and never runs SQL or business rules (token generation, normalization, hashing belong in use cases).
-- Only `index.ts`/`app.ts` know concrete implementations.
-- One feature must not import another feature's internals (API modules and web folders alike).
-- `process.env` is read only in the composition root/config. Never in infrastructure or use cases.
+- `domain` imports nothing from `application`, `infrastructure`, `http`, or frameworks (`pg`, `hono`, `bullmq`, `node:fs`).
+- `application` never imports `infrastructure` or `http`.
+- `http` never imports `infrastructure` and never runs SQL or business rules (token generation, normalization, hashing belong in use cases).
+- Only `main.ts`/`app.ts` know concrete implementations.
+- One feature must not import another feature's internals (API modules expose optional `index.ts`; web `capture/` exposes `index.ts`).
+- `process.env` is read only in `config.ts`. Never in infrastructure or use cases.
 - The worker must not depend on the API's folder layout (no `../../api/...` paths). Paths come from config.
+- Layer boundaries are enforced by ESLint (`no-restricted-imports` in `eslint.config.mjs`).
 
 Web (`apps/web/src`):
 
-- One Hono RPC client for the whole app. Types from `packages/contracts`, never duplicated.
-- Components render; hooks hold state/effects; services call the API. No `fetch` inside components.
+- `shared/api/client.ts` — single `hc<ApiType>`, `requestJson`/`requestVoid`, `jsonInit`, and `ApiError` (`ApiErrorCode`); shared UI helpers live under `shared/hooks/`, `shared/components/`, `shared/format/`.
+- `admin/` — thin `AdminApp.tsx` (< 120 lines) + `routes.ts` + feature folders (`auth/`, `dishes/`, `tables/`, `processing/`); may import `capture/` only through `capture/index.ts`.
+- `capture/`, `public/` — feature modules; components render, hooks hold state/effects, clients call `shared/api/client.ts`. No raw `fetch` for API routes inside components.
 - Validate input with the Zod contract before submitting; the API validates again.
 - No secrets, DB access, authorization decisions, or trusted tenant ids in browser code.
 - Keep accessibility, loading, empty, and error states in scope for any UI change.
 
 Contracts (`packages/contracts`):
 
+- Domain modules (`auth.ts`, `dish.ts`, `table.ts`, `api-errors.ts`, `capture-protocol.ts`, `capture-dto.ts`, `capture-job/`, `model-artifact.ts`) re-exported from `index.ts`.
 - Every request AND response payload has a Zod schema; types are `z.infer`. No hand-written parallel types.
 - Security-sensitive inputs use `.strict()`.
 - Any change is an API change: update all consumers and tests.
