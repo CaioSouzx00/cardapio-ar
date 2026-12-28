@@ -21,6 +21,7 @@ const apiEnvSchema = z.object({
   NODE_ENV: z.string().optional(),
   TRUST_PROXY: z.string().optional(),
   API_PORT: z.string().optional(),
+  OTEL_EXPORTER_OTLP_ENDPOINT: z.string().url().optional(),
 });
 
 export type AppConfig = Readonly<{
@@ -35,6 +36,7 @@ export type AppConfig = Readonly<{
   authEncryptionKey: Buffer;
   trustProxy: boolean;
   port: number;
+  telemetryEndpoint: string;
 }>;
 
 export function parseApiConfig(
@@ -81,6 +83,7 @@ export function parseApiConfig(
     authEncryptionKey: encryptionKeyFromEnv(raw.AUTH_ENCRYPTION_KEY),
     trustProxy: raw.TRUST_PROXY === "true",
     port: portCandidate,
+    telemetryEndpoint: raw.OTEL_EXPORTER_OTLP_ENDPOINT ?? "http://localhost:4318",
   });
 }
 

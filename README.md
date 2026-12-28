@@ -19,7 +19,7 @@ Monorepo em TypeScript para cardápio digital de restaurantes com preparação p
 ├── .github/workflows/ci.yml      # Pipeline de CI (format:check, lint, typecheck, test, build)
 ├── apps/
 │   ├── api/                      # API Hono + PostgreSQL (pg)
-│   │   ├── migrations/           # Migrations SQL numeradas (001 a 009)
+│   │   ├── migrations/           # Migrations SQL numeradas (001 a 010)
 │   │   ├── scripts/              # Bootstrap inicial do administrador (bootstrap-admin.ts)
 │   │   └── src/
 │   │       ├── domain/           # Entidades, erros e interfaces de repositório
@@ -35,7 +35,7 @@ Monorepo em TypeScript para cardápio digital de restaurantes com preparação p
 │   ├── photogrammetry-worker/    # Pipeline Python isolado de reconstrução e otimização GLB
 │   └── worker/                   # Worker BullMQ + Outbox Relay fora do ciclo HTTP
 ├── docs/adr/                     # Architecture Decision Records (ADRs 0001–0004)
-├── infra/docker/                 # Docker Compose com PostgreSQL 17 e Redis 7 locais
+├── infra/docker/                 # Docker Compose com PostgreSQL, Redis e OpenTelemetry locais
 ├── packages/contracts/           # Schemas Zod, DTOs e regras do protocolo v1 (@cardapio/contracts)
 ├── .env.example                  # Modelo de variáveis de ambiente locais
 ├── biome.json                    # Configuração do formatador Biome
@@ -93,7 +93,7 @@ Antes de iniciar a API ou executar o bootstrap, gere e preencha no `.env`:
 docker compose --env-file .env -f infra/docker/docker-compose.yml up -d
 ```
 
-Aplique **todas as 9 migrations** na ordem (`001` a `009`):
+Aplique **todas as 10 migrations** na ordem (`001` a `010`):
 
 **Linux / macOS (com `psql` local e `.env` carregado):**
 
@@ -156,6 +156,7 @@ docker compose -f infra/docker/docker-compose.yml down
 | `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | Docker       | `cardapio`                                               | Credenciais iniciais do container Postgres                                     |
 | `PUBLIC_APP_ORIGIN`                                   | Recomendada  | `http://localhost:5173`                                  | Origem permitida para mutações (`Origin`) e geração de URLs de QR Code         |
 | `AUTH_ENCRYPTION_KEY`                                 | Sim          | _(vazia)_                                                | Chave Base64 de 32 bytes para cifrar segredos TOTP                             |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`                         | Não          | `http://localhost:4318`                                  | Endpoint OTLP/HTTP do collector para traces e métricas da API e workers        |
 | `TRUST_PROXY`                                         | Não          | `false`                                                  | Ative `true` apenas atrás de proxy confiável que sobrescreva `X-Forwarded-For` |
 | `PILOT_RESTAURANT_ID`                                 | Sim          | `00000000-0000-4000-8000-000000000001`                   | UUID do restaurante do piloto                                                  |
 | `PILOT_RESTAURANT_NAME`                               | No bootstrap | `Restaurante Piloto`                                     | Nome do restaurante gravado pelo `bootstrap:admin`                             |
@@ -201,6 +202,12 @@ Na raiz do repositório:
 
 O workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) executa `pnpm install --frozen-lockfile`, `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm test` e `pnpm build` em pushes para `main` e pull requests.
 
+## Observabilidade e baseline de desempenho
+
+O Compose local inicia um collector OTLP em `localhost:4318`; traces resumidos aparecem no log do collector e métricas Prometheus ficam em `localhost:9464/metrics`. API e worker exportam por `OTEL_EXPORTER_OTLP_ENDPOINT`; o frontend usa `/otlp` same-origin, encaminhado pelo Vite local. O collector não persiste dados. Para produção, configure um collector gerenciado e um proxy same-origin `/otlp`.
+
+O relatório, os SLIs/janelas e o roteiro de execução em aparelhos físicos estão em [`docs/performance/e2e-baseline.md`](docs/performance/e2e-baseline.md). A instrumentação não comprova as metas até existir amostra real suficiente por aparelho, navegador, região e rede.
+
 ## Documentação e diretrizes
 
 - [ADR 0001 — Fundação em monorepo pnpm](docs/adr/0001-monorepo-foundation.md)
@@ -212,4 +219,6 @@ O workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) executa `pnpm 
 - [ADR 0007 — Fallback 2D como caminho primário no cardápio público e telemetria agregada de falhas 3D](docs/adr/0007-public-dish-2d-fallback-and-telemetry.md)
 - [ADR 0008 — Prévia 3D e posicionamento AR nativo no cardápio público](docs/adr/0008-public-model-viewer-native-ar.md)
 - [ADR 0009 — Troca rápida de prato e prefetch limitado](docs/adr/0009-public-dish-switch-prefetch.md)
+- [ADR 0010 — Telemetria de desempenho ponta a ponta com OpenTelemetry](docs/adr/0010-e2e-performance-observability.md)
+- [Baseline de desempenho ponta a ponta](docs/performance/e2e-baseline.md)
 - [Regras de engenharia para agentes (`GEMINI.md`)](GEMINI.md)

@@ -15,10 +15,12 @@ import { PostgresModelPublicationRepository } from "./modules/models/infrastruct
 import { PostgresTableRepository } from "./modules/tables/infrastructure/postgres-table-repository.js";
 import { PublicMenuCache } from "./shared/cache/public-menu-cache.js";
 import { createJsonLogger } from "./shared/logging/logger.js";
+import { startApiTelemetry } from "./shared/telemetry.js";
 
 dotenv.config({ path: fileURLToPath(new URL("../../../.env", import.meta.url)) });
 
 const config = loadApiConfig();
+const telemetry = startApiTelemetry(config.telemetryEndpoint);
 const logger = createJsonLogger();
 
 const pool = new Pool({
@@ -77,6 +79,7 @@ async function shutdown() {
   server.close();
   await outboxDispatcher?.close().catch(() => undefined);
   await pool.end().catch(() => undefined);
+  await telemetry.shutdown().catch(() => undefined);
 }
 
 process.once("SIGINT", () => {

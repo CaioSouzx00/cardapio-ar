@@ -47,6 +47,7 @@ export class BullmqOutboxDispatcher implements CaptureOutboxDispatcher {
     await Promise.race([
       this.queue.add(event.eventType, event.payload, {
         jobId: event.payload.jobId,
+        ...(event.traceparent ? { telemetry: { metadata: event.traceparent } } : {}),
       }),
       new Promise<never>((_, reject) => {
         const timer = setTimeout(() => {

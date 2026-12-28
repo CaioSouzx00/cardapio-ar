@@ -1,5 +1,6 @@
 import React from "react";
 import type { PublicDishDto } from "@cardapio/contracts";
+import { recordPhotoZoomReady } from "../shared/telemetry";
 
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 3;
@@ -20,12 +21,14 @@ export function DishPhotoZoomModal({
 }: DishPhotoZoomModalProps) {
   const [zoom, setZoom] = React.useState(MIN_ZOOM);
   const [imageFailed, setImageFailed] = React.useState(false);
+  const openedAtRef = React.useRef(performance.now());
   const closeButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const titleId = `dish-photo-zoom-title-${dish.id}`;
 
   React.useEffect(() => {
     setZoom(MIN_ZOOM);
     setImageFailed(false);
+    openedAtRef.current = performance.now();
   }, [dish.id, dish.coverImageUrl]);
 
   React.useEffect(() => {
@@ -82,6 +85,7 @@ export function DishPhotoZoomModal({
               className={zoom > MIN_ZOOM ? "photo-zoom-img zoomed" : "photo-zoom-img"}
               style={{ width: `${zoomPercent}%` }}
               decoding="async"
+              onLoad={() => recordPhotoZoomReady(performance.now() - openedAtRef.current)}
               onClick={() => setZoom((prev) => (prev > MIN_ZOOM ? MIN_ZOOM : 2))}
               onError={() => setImageFailed(true)}
             />

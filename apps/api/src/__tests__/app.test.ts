@@ -453,17 +453,29 @@ describe("admin authentication", () => {
     });
 
     const first = await app.request(`/public/tables/${token}`, {
-      headers: { "Accept-Encoding": "gzip" },
+      headers: {
+        "Accept-Encoding": "gzip",
+        "X-Correlation-ID": "11111111-1111-4111-8111-111111111111",
+      },
     });
     assert.equal(first.status, 200);
+    assert.equal(first.headers.get("x-correlation-id"), "11111111-1111-4111-8111-111111111111");
     assert.equal(first.headers.get("content-encoding"), "gzip");
     const etag = first.headers.get("etag");
     assert.ok(etag && etag.startsWith('W/"'));
 
     const revalidated = await app.request(`/public/tables/${token}`, {
-      headers: { "Accept-Encoding": "gzip", "If-None-Match": etag },
+      headers: {
+        "Accept-Encoding": "gzip",
+        "If-None-Match": etag,
+        "X-Correlation-ID": "customer@example.test",
+      },
     });
     assert.equal(revalidated.status, 304);
+    assert.match(
+      revalidated.headers.get("x-correlation-id") ?? "",
+      /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i,
+    );
   });
 
   it("validates :id params on dishes and tables with uuidParamSchema (400 invalid_request)", async () => {

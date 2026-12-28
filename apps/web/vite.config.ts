@@ -7,6 +7,12 @@ const apiProxy = {
     rewrite: (path: string) => path.replace(/^\/api/, ""),
   },
 };
+const telemetryProxy = {
+  "/otlp": {
+    target: "http://localhost:4318",
+    rewrite: (path: string) => path.replace(/^\/otlp/, ""),
+  },
+};
 
 export default defineConfig({
   plugins: [react()],
@@ -21,11 +27,11 @@ export default defineConfig({
     },
   },
   server: {
-    proxy: apiProxy,
+    proxy: { ...apiProxy, ...telemetryProxy },
   },
   preview: {
     host: "localhost",
     port: 5173,
-    proxy: apiProxy,
+    proxy: { ...apiProxy, ...telemetryProxy },
   },
 });

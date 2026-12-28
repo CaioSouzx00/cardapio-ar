@@ -2,9 +2,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
+
+from opentelemetry import propagate, trace
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
 from .application.pipeline import PhotogrammetryPipeline
 from .domain.errors import InvalidInputError, sanitize_failure_reason
@@ -87,7 +94,28 @@ def main(argv: list[str] | None = None) -> int:
             post_processor=NodeGlbPostProcessor(manifest.glb_tools_command),
             artifact_store=LocalImmutableArtifactStore(),
         )
-        result = pipeline.run(manifest)
+        endpoint = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318")
+        provider = TracerProvider(resource=Resource.create({"service.name": "cardapio-photogrammetry-worker"}))
+        provider.add_span_processor(
+            BatchSpanProcessor(OTLPSpanExporter(endpoint=f"{endpoint}/v1/traces"))
+        )
+        trace.set_tracer_provider(provider)
+        parent_context = propagate.extract(
+            {
+                "traceparent": os.environ.get("TRACEPARENT", ""),
+                "tracestate": os.environ.get("TRACESTATE", ""),
+            }
+        )
+        with trace.get_tracer("cardapio-photogrammetry-worker").start_as_current_span(
+            "photogrammetry.pipeline", context=parent_context
+        ) as span:
+            span.set_attribute(
+                "app.correlation_id",
+                f"{span.get_span_context().trace_id:032x}",
+            )
+            result = pipeline.run(manifest)
+        provider.force_flush(timeout_millis=500)
+        provider.shutdown()
     except InvalidInputError as exc:
         result = {
             "status": "failed",

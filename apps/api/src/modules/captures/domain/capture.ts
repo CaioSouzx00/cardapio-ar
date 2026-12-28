@@ -129,6 +129,7 @@ export type CaptureOutboxEvent = {
   aggregateId: string;
   eventType: typeof CAPTURE_OUTBOX_EVENT_TYPE;
   payload: CaptureProcessingJobPayload;
+  traceparent?: string | null;
   attempts: number;
   maxAttempts: number;
 };
