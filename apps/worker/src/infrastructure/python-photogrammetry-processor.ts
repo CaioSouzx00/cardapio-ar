@@ -8,6 +8,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   CAPTURE_PROTOCOL_VERSION,
+  captureProcessingStageSchema,
   evaluateCaptureProtocol,
   pythonWorkerInputManifestSchema,
   pythonWorkerOutputManifestSchema,
@@ -20,6 +21,7 @@ import {
   TransientProcessingError,
   type CapturePhotoInput,
   type CaptureProcessor,
+  type CaptureProgressUpdate,
   type ClaimedCaptureJob,
   type CompletedModelArtifact,
 } from "../domain/capture-job.js";
@@ -126,6 +128,7 @@ export class PythonPhotogrammetryProcessor implements CaptureProcessor {
     job: ClaimedCaptureJob;
     photos: readonly CapturePhotoInput[];
     signal: AbortSignal;
+    reportProgress?: (update: CaptureProgressUpdate) => Promise<void>;
   }): Promise<CompletedModelArtifact> {
     if (input.signal.aborted) {
       throw new TransientProcessingError(
@@ -188,7 +191,13 @@ export class PythonPhotogrammetryProcessor implements CaptureProcessor {
         mode: 0o600,
       });
 
-      const result = await this.invokePythonWorker(manifestPath, stagingDir, input.signal);
+      const result = await this.invokePythonWorker(
+        manifestPath,
+        stagingDir,
+        input.job.id,
+        input.signal,
+        input.reportProgress,
+      );
       if (result.status === "failed") {
         await unlink(artifactOutputPath).catch(() => undefined);
         if (result.retryable) {
@@ -255,7 +264,9 @@ export class PythonPhotogrammetryProcessor implements CaptureProcessor {
   private invokePythonWorker(
     manifestPath: string,
     stagingDir: string,
+    expectedJobId: string,
     signal: AbortSignal,
+    reportProgress?: (update: CaptureProgressUpdate) => Promise<void>,
   ): Promise<PythonWorkerOutputManifest> {
     return new Promise((resolve, reject) => {
       const threads = String(this.pipelineConfig.maxCpuThreads);
@@ -302,8 +313,39 @@ export class PythonPhotogrammetryProcessor implements CaptureProcessor {
 
       let stdout = "";
       let stderr = "";
+      let stderrLineBuffer = "";
+      let progressChain: Promise<void> = Promise.resolve();
       let settled = false;
       let killTimer: NodeJS.Timeout | undefined;
+
+      const processStageLine = (rawLine: string) => {
+        if (!reportProgress) return;
+        const trimmed = rawLine.trim();
+        if (!trimmed.startsWith("{")) return;
+        let parsedJson: unknown;
+        try {
+          parsedJson = JSON.parse(trimmed);
+        } catch {
+          return;
+        }
+        if (!parsedJson || typeof parsedJson !== "object") return;
+        const record = parsedJson as Record<string, unknown>;
+        if (record.event !== "photogrammetry.stage_changed" || record.jobId !== expectedJobId) {
+          return;
+        }
+        const stageParsed = captureProcessingStageSchema.safeParse(record.stage);
+        if (!stageParsed.success) return;
+        const rawPct = record.progressPercent;
+        const progressPercent =
+          rawPct === null || rawPct === undefined
+            ? null
+            : typeof rawPct === "number" && Number.isInteger(rawPct) && rawPct >= 0 && rawPct <= 100
+              ? rawPct
+              : null;
+        progressChain = progressChain
+          .then(() => reportProgress({ stage: stageParsed.data, progressPercent }))
+          .catch(() => undefined);
+      };
 
       const cleanupListeners = () => {
         if (killTimer) clearTimeout(killTimer);
@@ -329,6 +371,17 @@ export class PythonPhotogrammetryProcessor implements CaptureProcessor {
       });
       child.stderr.on("data", (chunk: Buffer) => {
         stderr = appendBounded(stderr, chunk);
+        stderrLineBuffer += chunk.toString("utf8");
+        if (stderrLineBuffer.length > 64 * 1024) {
+          stderrLineBuffer = stderrLineBuffer.slice(-32 * 1024);
+        }
+        let newlineIdx = stderrLineBuffer.indexOf("\n");
+        while (newlineIdx !== -1) {
+          const line = stderrLineBuffer.slice(0, newlineIdx);
+          stderrLineBuffer = stderrLineBuffer.slice(newlineIdx + 1);
+          processStageLine(line);
+          newlineIdx = stderrLineBuffer.indexOf("\n");
+        }
       });
 
       child.once("error", (err) => {
@@ -344,68 +397,74 @@ export class PythonPhotogrammetryProcessor implements CaptureProcessor {
       });
 
       child.once("close", (code, exitSignal) => {
-        if (settled) return;
-        settled = true;
-        cleanupListeners();
-
-        if (signal.aborted) {
-          reject(
-            new TransientProcessingError(
-              "processing_aborted",
-              "O processamento foi cancelado ou excedeu o tempo limite.",
-            ),
-          );
-          return;
+        if (stderrLineBuffer.trim().length > 0) {
+          processStageLine(stderrLineBuffer);
+          stderrLineBuffer = "";
         }
+        void progressChain.finally(() => {
+          if (settled) return;
+          settled = true;
+          cleanupListeners();
 
-        if (code === 137 || exitSignal === "SIGKILL") {
-          reject(
-            new PermanentProcessingError(
-              "oom_killed",
-              "O worker Python foi encerrado por limite de memória (OOM).",
-            ),
-          );
-          return;
-        }
+          if (signal.aborted) {
+            reject(
+              new TransientProcessingError(
+                "processing_aborted",
+                "O processamento foi cancelado ou excedeu o tempo limite.",
+              ),
+            );
+            return;
+          }
 
-        const lines = stdout
-          .trim()
-          .split(/\r?\n/)
-          .filter((line) => line.trim().length > 0);
-        const lastLine = lines[lines.length - 1];
-        if (!lastLine) {
-          const detail = sanitizeFailureReason(
-            stderr,
-            `Worker Python encerrou sem saída estruturada (código ${String(code)}).`,
-          );
-          reject(new TransientProcessingError("python_worker_crashed", detail));
-          return;
-        }
+          if (code === 137 || exitSignal === "SIGKILL") {
+            reject(
+              new PermanentProcessingError(
+                "oom_killed",
+                "O worker Python foi encerrado por limite de memória (OOM).",
+              ),
+            );
+            return;
+          }
 
-        let jsonRaw: unknown;
-        try {
-          jsonRaw = JSON.parse(lastLine);
-        } catch {
-          reject(
-            new TransientProcessingError(
-              "python_worker_invalid_output",
-              "Worker Python retornou saída JSON inválida.",
-            ),
-          );
-          return;
-        }
+          const lines = stdout
+            .trim()
+            .split(/\r?\n/)
+            .filter((line) => line.trim().length > 0);
+          const lastLine = lines[lines.length - 1];
+          if (!lastLine) {
+            const detail = sanitizeFailureReason(
+              stderr,
+              `Worker Python encerrou sem saída estruturada (código ${String(code)}).`,
+            );
+            reject(new TransientProcessingError("python_worker_crashed", detail));
+            return;
+          }
 
-        const parsed = pythonWorkerOutputManifestSchema.safeParse(jsonRaw);
-        if (!parsed.success) {
-          reject(
-            new PermanentProcessingError(
-              "python_worker_invalid_output",
-              "Saída do worker Python não corresponde ao contrato esperado.",
-            ),
-          );
-          return;
-        }
-        resolve(parsed.data);
+          let jsonRaw: unknown;
+          try {
+            jsonRaw = JSON.parse(lastLine);
+          } catch {
+            reject(
+              new TransientProcessingError(
+                "python_worker_invalid_output",
+                "Worker Python retornou saída JSON inválida.",
+              ),
+            );
+            return;
+          }
+
+          const parsed = pythonWorkerOutputManifestSchema.safeParse(jsonRaw);
+          if (!parsed.success) {
+            reject(
+              new PermanentProcessingError(
+                "python_worker_invalid_output",
+                "Saída do worker Python não corresponde ao contrato esperado.",
+              ),
+            );
+            return;
+          }
+          resolve(parsed.data);
+        });
       });
     });
   }

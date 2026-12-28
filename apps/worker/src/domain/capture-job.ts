@@ -2,6 +2,7 @@ import type {
   CAPTURE_OUTBOX_EVENT_TYPE,
   CaptureAngleGroup,
   CaptureProcessingJobPayload,
+  CaptureProcessingStage,
   CaptureProcessingStatus,
   ModelCompressionInfo,
   ModelDimensions,
@@ -26,11 +27,17 @@ export type ClaimedCaptureJob = {
   dishId: string;
   captureId: string;
   status: CaptureProcessingStatus;
+  previousStatus?: CaptureProcessingStatus;
   attemptCount: number;
   maxAttempts: number;
   workerId: string;
   startedAt: Date;
   nextArtifactVersion: number;
+};
+
+export type CaptureProgressUpdate = {
+  stage: CaptureProcessingStage;
+  progressPercent: number | null;
 };
 
 export type CapturePhotoInput = {
@@ -116,6 +123,7 @@ export interface CaptureJobRepository {
     staleAfterMs: number;
   }): Promise<ClaimJobResult>;
   heartbeat(jobId: string, workerId: string): Promise<boolean>;
+  updateProgress?(jobId: string, workerId: string, update: CaptureProgressUpdate): Promise<boolean>;
   markSucceeded(
     jobId: string,
     workerId: string,
@@ -150,5 +158,6 @@ export interface CaptureProcessor {
     job: ClaimedCaptureJob;
     photos: readonly CapturePhotoInput[];
     signal: AbortSignal;
+    reportProgress?: (update: CaptureProgressUpdate) => Promise<void>;
   }): Promise<CompletedModelArtifact | void>;
 }

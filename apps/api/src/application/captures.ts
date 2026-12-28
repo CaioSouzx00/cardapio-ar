@@ -14,6 +14,7 @@ import {
   type CaptureRepository,
   type DishCapture,
   type DishCapturePhoto,
+  type DishProcessingStatus,
   type ModelArtifactStorage,
   type PhotoStorage,
 } from "../domain/capture.js";
@@ -31,6 +32,17 @@ export class CaptureUseCases {
     const exists = await this.repository.dishExists(restaurantId, dishId);
     if (!exists) return null;
     return this.repository.listByDish(restaurantId, dishId);
+  }
+
+  async listDishProcessingStatuses(restaurantId: string): Promise<DishProcessingStatus[]> {
+    return this.repository.listDishProcessingStatuses(restaurantId);
+  }
+
+  async getDishProcessingStatus(
+    restaurantId: string,
+    dishId: string,
+  ): Promise<DishProcessingStatus | null> {
+    return this.repository.findDishProcessingStatus(restaurantId, dishId);
   }
 
   async createOrResumeDraft(

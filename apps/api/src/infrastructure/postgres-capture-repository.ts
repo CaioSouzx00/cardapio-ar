@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 import {
+  assertValidCaptureJobTransition,
   CAPTURE_JOB_DEFAULT_MAX_ATTEMPTS,
   CAPTURE_OUTBOX_DEFAULT_MAX_ATTEMPTS,
   CAPTURE_OUTBOX_EVENT_TYPE,
@@ -14,6 +15,7 @@ import type {
   DeletePhotoResult,
   DishCapture,
   DishCapturePhoto,
+  DishProcessingStatus,
   ReprocessCaptureResult,
   SubmitCaptureResult,
   UpsertCapturePhotoRecord,
@@ -224,6 +226,138 @@ export class PostgresCaptureRepository implements CaptureRepository {
     return capturesResult.rows.map((row) =>
       mapCaptureRow(row, photosByCapture.get(row.id) ?? [], jobsByCapture.get(row.id) ?? null),
     );
+  }
+
+  async listDishProcessingStatuses(restaurantId: string): Promise<DishProcessingStatus[]> {
+    const dishesResult = await this.pool.query<{ id: string }>(
+      "SELECT id FROM dishes WHERE restaurant_id = $1 ORDER BY category, sort_order, created_at, id",
+      [restaurantId],
+    );
+    if (dishesResult.rows.length === 0) return [];
+
+    const latestCapturesResult = await this.pool.query<CaptureRow>(
+      `SELECT DISTINCT ON (dish_id) ${CAPTURE_COLUMNS}
+       FROM dish_captures
+       WHERE restaurant_id = $1
+       ORDER BY dish_id, (status = 'submitted') DESC, submitted_at DESC NULLS LAST, created_at DESC`,
+      [restaurantId],
+    );
+
+    const captureByDish = new Map<string, CaptureRow>();
+    const captureIds: string[] = [];
+    for (const row of latestCapturesResult.rows) {
+      captureByDish.set(row.dish_id, row);
+      captureIds.push(row.id);
+    }
+
+    const photoCountsByCapture = new Map<string, number>();
+    const jobsByCapture = new Map<string, CaptureProcessingJob>();
+
+    if (captureIds.length > 0) {
+      const [countsResult, jobsResult, artifactsResult] = await Promise.all([
+        this.pool.query<{ capture_id: string; photo_count: number }>(
+          `SELECT capture_id, COUNT(*)::int AS photo_count
+           FROM dish_capture_photos
+           WHERE restaurant_id = $1 AND capture_id = ANY($2::uuid[])
+           GROUP BY capture_id`,
+          [restaurantId, captureIds],
+        ),
+        this.pool.query<JobRow>(
+          `SELECT ${JOB_COLUMNS}
+           FROM capture_processing_jobs
+           WHERE restaurant_id = $1 AND capture_id = ANY($2::uuid[])`,
+          [restaurantId, captureIds],
+        ),
+        this.pool.query<ModelArtifactRow>(
+          `SELECT DISTINCT ON (capture_id) ${MODEL_ARTIFACT_COLUMNS}
+           FROM capture_model_artifacts
+           WHERE restaurant_id = $1 AND capture_id = ANY($2::uuid[])
+           ORDER BY capture_id, artifact_version DESC`,
+          [restaurantId, captureIds],
+        ),
+      ]);
+
+      for (const row of countsResult.rows) {
+        photoCountsByCapture.set(row.capture_id, row.photo_count);
+      }
+
+      const artifactsByCapture = new Map<string, CaptureModelArtifact>();
+      for (const row of artifactsResult.rows) {
+        artifactsByCapture.set(row.capture_id, mapModelArtifactRow(row));
+      }
+
+      for (const row of jobsResult.rows) {
+        jobsByCapture.set(
+          row.capture_id,
+          mapJobRow(row, artifactsByCapture.get(row.capture_id) ?? null),
+        );
+      }
+    }
+
+    return dishesResult.rows.map((dish) => {
+      const latest = captureByDish.get(dish.id);
+      if (!latest) {
+        return {
+          dishId: dish.id,
+          latestCaptureId: null,
+          captureStatus: null,
+          photoCount: 0,
+          processingJob: null,
+        };
+      }
+      return {
+        dishId: dish.id,
+        latestCaptureId: latest.id,
+        captureStatus: latest.status,
+        photoCount: photoCountsByCapture.get(latest.id) ?? 0,
+        processingJob: jobsByCapture.get(latest.id) ?? null,
+      };
+    });
+  }
+
+  async findDishProcessingStatus(
+    restaurantId: string,
+    dishId: string,
+  ): Promise<DishProcessingStatus | null> {
+    const exists = await this.dishExists(restaurantId, dishId);
+    if (!exists) return null;
+
+    const captureResult = await this.pool.query<CaptureRow>(
+      `SELECT ${CAPTURE_COLUMNS}
+       FROM dish_captures
+       WHERE restaurant_id = $1 AND dish_id = $2
+       ORDER BY (status = 'submitted') DESC, submitted_at DESC NULLS LAST, created_at DESC
+       LIMIT 1`,
+      [restaurantId, dishId],
+    );
+    const latest = captureResult.rows[0];
+    if (!latest) {
+      return {
+        dishId,
+        latestCaptureId: null,
+        captureStatus: null,
+        photoCount: 0,
+        processingJob: null,
+      };
+    }
+
+    const [countResult, job] = await Promise.all([
+      this.pool.query<{ photo_count: number }>(
+        `SELECT COUNT(*)::int AS photo_count
+         FROM dish_capture_photos
+         WHERE restaurant_id = $1 AND capture_id = $2`,
+        [restaurantId, latest.id],
+      ),
+      this.loadJob(this.pool, restaurantId, latest.id),
+    ]);
+
+    return {
+      dishId,
+      latestCaptureId: latest.id,
+      captureStatus: latest.status,
+      photoCount: countResult.rows[0]?.photo_count ?? 0,
+      processingJob: job,
+    };
   }
 
   async findById(
@@ -482,9 +616,13 @@ export class PostgresCaptureRepository implements CaptureRepository {
 
       let jobRow: JobRow;
       if (existingJob) {
+        assertValidCaptureJobTransition(existingJob.status, "queued");
         const updatedJobResult = await client.query<JobRow>(
           `UPDATE capture_processing_jobs
            SET status = 'queued',
+               current_stage = NULL,
+               progress_percent = NULL,
+               progress_updated_at = NULL,
                attempt_count = 0,
                worker_id = NULL,
                queued_at = now(),
@@ -495,10 +633,13 @@ export class PostgresCaptureRepository implements CaptureRepository {
                failure_code = NULL,
                failure_reason = NULL,
                updated_at = now()
-           WHERE id = $1
+           WHERE id = $1 AND status IN ('succeeded', 'failed')
            RETURNING ${JOB_COLUMNS}`,
           [existingJob.id],
         );
+        if (updatedJobResult.rowCount !== 1) {
+          return { commit: false, value: { kind: "in_progress" } };
+        }
         jobRow = updatedJobResult.rows[0]!;
       } else {
         const inserted = await client.query<JobRow>(

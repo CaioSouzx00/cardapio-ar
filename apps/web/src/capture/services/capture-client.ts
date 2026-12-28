@@ -6,6 +6,7 @@ import {
   type CaptureProcessingJobDto,
   type CaptureSessionDto,
   type CaptureValidationResult,
+  type DishProcessingStatusDto,
 } from "@cardapio/contracts";
 
 const rpc = hc<ApiType>("/api", {
@@ -130,6 +131,18 @@ export function getCaptureProcessingJob(
   );
 }
 
+export function listDishProcessingStatuses(): Promise<DishProcessingStatusDto[]> {
+  return requestCaptureJson(rpc.admin.dishes["processing-status"].$get());
+}
+
+export function getDishProcessingStatus(dishId: string): Promise<DishProcessingStatusDto> {
+  return requestCaptureJson(
+    rpc.admin.dishes[":id"]["processing-status"].$get({
+      param: { id: dishId },
+    }),
+  );
+}
+
 export function reprocessCapture(dishId: string, captureId: string): Promise<CaptureSessionDto> {
   return requestCaptureJson(
     rpc.admin.dishes[":id"].captures[":captureId"].reprocess.$post({
@@ -140,6 +153,8 @@ export function reprocessCapture(dishId: string, captureId: string): Promise<Cap
 
 export type CaptureClientApi = {
   listDishCaptures: typeof listDishCaptures;
+  listDishProcessingStatuses: typeof listDishProcessingStatuses;
+  getDishProcessingStatus: typeof getDishProcessingStatus;
   createOrResumeServerCapture: typeof createOrResumeServerCapture;
   uploadCapturePhotoSlot: typeof uploadCapturePhotoSlot;
   deleteCapturePhotoSlot: typeof deleteCapturePhotoSlot;
@@ -150,6 +165,8 @@ export type CaptureClientApi = {
 
 export const defaultCaptureClientApi: CaptureClientApi = {
   listDishCaptures,
+  listDishProcessingStatuses,
+  getDishProcessingStatus,
   createOrResumeServerCapture,
   uploadCapturePhotoSlot,
   deleteCapturePhotoSlot,

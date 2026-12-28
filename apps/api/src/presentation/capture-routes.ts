@@ -11,7 +11,11 @@ import {
 } from "@cardapio/contracts";
 import type { CaptureUseCases } from "../application/captures.js";
 import { CaptureDomainError } from "../domain/capture.js";
-import { toCaptureProcessingJobDto, toCaptureSessionDto } from "./capture-mapper.js";
+import {
+  toCaptureProcessingJobDto,
+  toCaptureSessionDto,
+  toDishProcessingStatusDto,
+} from "./capture-mapper.js";
 import { parseJsonSafely, type AppEnvironment } from "./http-guards.js";
 
 function parseUuid(c: Context<AppEnvironment>, name: string): string | null {
@@ -55,6 +59,32 @@ export function createCaptureRoutes(
   requireSession: MiddlewareHandler<AppEnvironment>,
 ) {
   return new Hono<AppEnvironment>()
+    .get("/admin/dishes/processing-status", requireSession, async (c) => {
+      if (!captures) return c.json({ error: "not_found" }, 404);
+      const list = await captures.listDishProcessingStatuses(c.get("session").restaurantId);
+      return c.json(list.map(toDishProcessingStatusDto));
+    })
+    .get("/admin/dishes/:id/processing-status", requireSession, async (c) => {
+      if (!captures) return c.json({ error: "not_found" }, 404);
+      const dishId = parseUuid(c, "id");
+      if (!dishId) return c.json({ error: "invalid_request" }, 400);
+      const session = c.get("session");
+      const status = await captures.getDishProcessingStatus(session.restaurantId, dishId);
+      if (!status) return c.json({ error: "dish_not_found" }, 404);
+      if (status.processingJob) {
+        console.info(
+          JSON.stringify({
+            event: "capture.dish_status_queried",
+            restaurantId: session.restaurantId,
+            dishId,
+            captureId: status.latestCaptureId,
+            jobId: status.processingJob.id,
+            status: status.processingJob.status,
+          }),
+        );
+      }
+      return c.json(toDishProcessingStatusDto(status));
+    })
     .get("/admin/dishes/:id/captures", requireSession, async (c) => {
       if (!captures) return c.json({ error: "not_found" }, 404);
       const dishId = parseUuid(c, "id");
@@ -213,8 +243,20 @@ export function createCaptureRoutes(
       const captureId = parseUuid(c, "captureId");
       if (!dishId || !captureId) return c.json({ error: "invalid_request" }, 400);
 
-      const job = await captures.getProcessingJob(c.get("session").restaurantId, dishId, captureId);
-      return job ? c.json(toCaptureProcessingJobDto(job)) : c.json({ error: "not_found" }, 404);
+      const session = c.get("session");
+      const job = await captures.getProcessingJob(session.restaurantId, dishId, captureId);
+      if (!job) return c.json({ error: "not_found" }, 404);
+      console.info(
+        JSON.stringify({
+          event: "capture.job_status_queried",
+          restaurantId: session.restaurantId,
+          dishId,
+          captureId,
+          jobId: job.id,
+          status: job.status,
+        }),
+      );
+      return c.json(toCaptureProcessingJobDto(job));
     })
     .post("/admin/dishes/:id/captures/:captureId/reprocess", requireSession, async (c) => {
       if (!captures) return c.json({ error: "not_found" }, 404);
@@ -231,6 +273,7 @@ export function createCaptureRoutes(
           dishId,
           captureId,
           jobId: requeued.processingJob?.id ?? null,
+          status: requeued.processingJob?.status ?? null,
         }),
       );
       return c.json(toCaptureSessionDto(requeued));

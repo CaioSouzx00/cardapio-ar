@@ -16,6 +16,7 @@ import { describeSlot, nextPendingSlotKey } from "../services/capture-helpers";
 import { submitCaptureToServer } from "../services/capture-submitter";
 import type { CaptureDraftStore, LocalDraftPhoto } from "../services/draft-storage";
 import { useCaptureDraft } from "./useCaptureDraft";
+import { useModeratePolling } from "./useModeratePolling";
 
 export type FlowStep = "prep" | "camera" | "review" | "submitted";
 export type { CaptureClientApi } from "../services/capture-client";
@@ -62,23 +63,47 @@ export function useCaptureSession(
   const [captureError, setCaptureError] = React.useState("");
   const [flashSuccess, setFlashSuccess] = React.useState("");
   const [submitting, setSubmitting] = React.useState(false);
+  const [reprocessingCaptureId, setReprocessingCaptureId] = React.useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = React.useState<{
     current: number;
     total: number;
   } | null>(null);
 
   const draft = useCaptureDraft(dishId, draftStore, captureApi, CAPTURE_REQUIRED_SLOTS[0]!.slotKey);
+  const { setSubmittedHistory } = draft;
 
-  const activeCaptureIds = React.useMemo(() => {
-    const ids = new Set<string>();
+  const activeJobEntries = React.useMemo(() => {
+    const byCapture = new Map<string, CaptureProcessingJobDto>();
     for (const item of draft.submittedHistory) {
-      if (isActiveJobStatus(item.processingJob)) ids.add(item.id);
+      if (isActiveJobStatus(item.processingJob) && item.processingJob) {
+        byCapture.set(item.id, item.processingJob);
+      }
     }
-    if (lastSubmitted && isActiveJobStatus(lastSubmitted.processingJob)) {
-      ids.add(lastSubmitted.id);
+    if (
+      lastSubmitted &&
+      isActiveJobStatus(lastSubmitted.processingJob) &&
+      lastSubmitted.processingJob
+    ) {
+      byCapture.set(lastSubmitted.id, lastSubmitted.processingJob);
     }
-    return [...ids];
+    return [...byCapture.entries()];
   }, [draft.submittedHistory, lastSubmitted]);
+
+  const activeCaptureIds = React.useMemo(
+    () => activeJobEntries.map(([captureId]) => captureId),
+    [activeJobEntries],
+  );
+
+  const pollSignature = React.useMemo(
+    () =>
+      activeJobEntries
+        .map(
+          ([captureId, job]) =>
+            `${captureId}:${job.id}:${job.status}:${job.currentStage ?? ""}:${job.progressPercent ?? ""}:${job.lastHeartbeatAt ?? ""}:${job.updatedAt}`,
+        )
+        .join("|"),
+    [activeJobEntries],
+  );
 
   const refreshActiveJobs = React.useCallback(async () => {
     if (activeCaptureIds.length === 0) return;
@@ -97,26 +122,20 @@ export function useCaptureSession(
       if (entry) updates.set(entry[0], entry[1]);
     }
     if (updates.size === 0) return;
-    draft.setSubmittedHistory((prev) => applyUpdatedJobs(prev, updates));
+    setSubmittedHistory((prev) => applyUpdatedJobs(prev, updates));
     setLastSubmitted((prev) => {
       if (!prev) return prev;
       const updated = updates.get(prev.id);
       return updated ? { ...prev, processingJob: updated } : prev;
     });
-  }, [activeCaptureIds, captureApi, dishId, draft]);
+  }, [activeCaptureIds, captureApi, dishId, setSubmittedHistory]);
 
-  React.useEffect(() => {
-    if (activeCaptureIds.length === 0) return;
-    let active = true;
-    const timer = window.setInterval(() => {
-      if (!active) return;
-      void refreshActiveJobs();
-    }, pollIntervalMs);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
-  }, [activeCaptureIds, pollIntervalMs, refreshActiveJobs]);
+  useModeratePolling({
+    enabled: activeCaptureIds.length > 0,
+    signature: pollSignature,
+    onPoll: refreshActiveJobs,
+    baseIntervalMs: pollIntervalMs,
+  });
 
   React.useEffect(() => {
     if (draft.checklistConfirmed) {
@@ -250,10 +269,12 @@ export function useCaptureSession(
 
   const reprocessCapture = React.useCallback(
     async (captureId: string) => {
+      if (reprocessingCaptureId === captureId) return;
       setCaptureError("");
+      setReprocessingCaptureId(captureId);
       try {
         const updated = await captureApi.reprocessCapture(dishId, captureId);
-        draft.setSubmittedHistory((prev) =>
+        setSubmittedHistory((prev) =>
           prev.map((item) => (item.id === updated.id ? updated : item)),
         );
         setLastSubmitted((prev) => (prev && prev.id === updated.id ? updated : prev));
@@ -263,10 +284,19 @@ export function useCaptureSession(
             ? error.message
             : "Não foi possível solicitar o reprocessamento.",
         );
+      } finally {
+        setReprocessingCaptureId(null);
       }
     },
-    [captureApi, dishId, draft],
+    [captureApi, dishId, reprocessingCaptureId, setSubmittedHistory],
   );
+
+  const startFreshCapture = React.useCallback(() => {
+    setLastSubmitted(null);
+    setCaptureError("");
+    setFlashSuccess("");
+    setStep("prep");
+  }, []);
 
   return {
     step,
@@ -290,6 +320,7 @@ export function useCaptureSession(
     flashSuccess,
     setFlashSuccess,
     submitting,
+    reprocessingCaptureId,
     uploadProgress,
     recordCapturedResult,
     removePhoto,
@@ -298,5 +329,6 @@ export function useCaptureSession(
     submitCapture,
     refreshActiveJobs,
     reprocessCapture,
+    startFreshCapture,
   };
 }

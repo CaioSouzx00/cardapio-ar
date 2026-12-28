@@ -6,8 +6,15 @@ import {
   loginRequestSchema,
   type DishDto,
   type DishInput,
+  type DishProcessingStatusDto,
   type TableDto,
 } from "@cardapio/contracts";
+import { useModeratePolling } from "../capture/hooks/useModeratePolling";
+import {
+  CaptureApiError,
+  listDishProcessingStatuses,
+  reprocessCapture,
+} from "../capture/services/capture-client";
 import { DishAdminView } from "./DishAdminView";
 import { LoginView } from "./LoginView";
 
@@ -41,6 +48,11 @@ export function AdminApp() {
   const [totpCode, setTotpCode] = React.useState("");
   const [dishes, setDishes] = React.useState<DishDto[]>([]);
   const [tables, setTables] = React.useState<TableDto[]>([]);
+  const [processingStatuses, setProcessingStatuses] = React.useState<
+    Record<string, DishProcessingStatusDto>
+  >({});
+  const [reprocessingDishId, setReprocessingDishId] = React.useState<string | null>(null);
+  const [reviewingDishId, setReviewingDishId] = React.useState<string | null>(null);
   const [tableName, setTableName] = React.useState("");
   const [draft, setDraft] = React.useState<DishInput>(emptyDish);
   const [editing, setEditing] = React.useState<string | null>(null);
@@ -68,6 +80,46 @@ export function AdminApp() {
     if (response.ok) setTables((await response.json()) as TableDto[]);
   }, []);
 
+  const loadProcessingStatuses = React.useCallback(async () => {
+    try {
+      const list = await listDishProcessingStatuses();
+      const map: Record<string, DishProcessingStatusDto> = {};
+      for (const entry of list) {
+        map[entry.dishId] = entry;
+      }
+      setProcessingStatuses(map);
+    } catch {
+      // Keep previous status snapshot if transient failure occurs during poll
+    }
+  }, []);
+
+  const activeStatusEntries = React.useMemo(
+    () =>
+      Object.values(processingStatuses).filter(
+        (entry) =>
+          entry.processingJob !== null &&
+          (entry.processingJob.status === "queued" || entry.processingJob.status === "processing"),
+      ),
+    [processingStatuses],
+  );
+
+  const adminPollSignature = React.useMemo(
+    () =>
+      activeStatusEntries
+        .map((entry) => {
+          const job = entry.processingJob!;
+          return `${entry.dishId}:${job.id}:${job.status}:${job.currentStage ?? ""}:${job.progressPercent ?? ""}:${job.lastHeartbeatAt ?? ""}:${job.updatedAt}`;
+        })
+        .join("|"),
+    [activeStatusEntries],
+  );
+
+  useModeratePolling({
+    enabled: view === "authenticated" && !capturingDishId && activeStatusEntries.length > 0,
+    signature: adminPollSignature,
+    onPoll: loadProcessingStatuses,
+  });
+
   React.useEffect(() => {
     void api.auth.session
       .$get()
@@ -77,14 +129,14 @@ export function AdminApp() {
         setUser(body.user);
         setView("authenticated");
         if (window.location.pathname === "/login") window.history.replaceState(null, "", "/admin");
-        await Promise.all([loadDishes(), loadTables()]);
+        await Promise.all([loadDishes(), loadTables(), loadProcessingStatuses()]);
       })
       .catch(() => {
         setView("anonymous");
         if (window.location.pathname.startsWith("/admin"))
           window.history.replaceState(null, "", "/login");
       });
-  }, [loadDishes, loadTables]);
+  }, [loadDishes, loadTables, loadProcessingStatuses]);
 
   async function login(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -115,7 +167,7 @@ export function AdminApp() {
         "",
         capturingDishId ? `/admin/dishes/${capturingDishId}/capture` : "/admin",
       );
-      await Promise.all([loadDishes(), loadTables()]);
+      await Promise.all([loadDishes(), loadTables(), loadProcessingStatuses()]);
     } catch {
       setError("Não foi possível conectar. Tente novamente.");
     } finally {
@@ -196,6 +248,33 @@ export function AdminApp() {
     else setError("Não foi possível renovar o QR.");
   }
 
+  async function handleReprocessDish(dishId: string, captureId: string) {
+    if (reprocessingDishId === dishId) return;
+    setError("");
+    setReprocessingDishId(dishId);
+    try {
+      const updatedSession = await reprocessCapture(dishId, captureId);
+      setProcessingStatuses((prev) => ({
+        ...prev,
+        [dishId]: {
+          dishId,
+          latestCaptureId: updatedSession.id,
+          captureStatus: updatedSession.status,
+          photoCount: updatedSession.photos.length,
+          processingJob: updatedSession.processingJob,
+        },
+      }));
+    } catch (cause) {
+      setError(
+        cause instanceof CaptureApiError
+          ? cause.message
+          : "Não foi possível reenviar o processamento.",
+      );
+    } finally {
+      setReprocessingDishId(null);
+    }
+  }
+
   async function logout() {
     setBusy(true);
     try {
@@ -265,6 +344,7 @@ export function AdminApp() {
           onBack={() => {
             setCapturingDishId(null);
             window.history.pushState(null, "", "/admin");
+            void loadProcessingStatuses();
           }}
         />
       </Suspense>
@@ -276,6 +356,9 @@ export function AdminApp() {
       userEmail={user?.email ?? ""}
       dishes={dishes}
       tables={tables}
+      processingStatuses={processingStatuses}
+      reprocessingDishId={reprocessingDishId}
+      reviewingDishId={reviewingDishId}
       tableName={tableName}
       draft={draft}
       editing={editing}
@@ -303,9 +386,12 @@ export function AdminApp() {
       }}
       onDeactivateDish={(id) => void deactivate(id)}
       onOpenCapture={(dishId) => {
+        setReviewingDishId(null);
         setCapturingDishId(dishId);
         window.history.pushState(null, "", `/admin/dishes/${dishId}/capture`);
       }}
+      onReprocessDish={(dishId, captureId) => void handleReprocessDish(dishId, captureId)}
+      onReviewModel={setReviewingDishId}
       onLogout={() => void logout()}
     />
   );

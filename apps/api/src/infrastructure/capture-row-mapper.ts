@@ -10,6 +10,7 @@ import {
   type AllowedCaptureMimeType,
   type CaptureAngleGroup,
   type CaptureOrientation,
+  type CaptureProcessingStage,
   type CaptureProcessingStatus,
   type CaptureSource,
   type CaptureStatus,
@@ -66,6 +67,9 @@ export type JobRow = {
   dish_id: string;
   capture_id: string;
   status: CaptureProcessingStatus;
+  current_stage: CaptureProcessingStage | null;
+  progress_percent: number | null;
+  progress_updated_at: Date | null;
   attempt_count: number;
   max_attempts: number;
   worker_id: string | null;
@@ -126,7 +130,7 @@ export const PHOTO_COLUMNS =
   "id, capture_id, restaurant_id, dish_id, slot_key, angle_group, slot_index, target_angle_deg, storage_key, sha256_hex, mime_type, byte_size, width, height, orientation, capture_source, location_metadata_stripped, captured_at, created_at, updated_at";
 
 export const JOB_COLUMNS =
-  "id, restaurant_id, dish_id, capture_id, status, attempt_count, max_attempts, worker_id, queued_at, started_at, last_heartbeat_at, finished_at, duration_ms, failure_code, failure_reason, created_at, updated_at";
+  "id, restaurant_id, dish_id, capture_id, status, current_stage, progress_percent, progress_updated_at, attempt_count, max_attempts, worker_id, queued_at, started_at, last_heartbeat_at, finished_at, duration_ms, failure_code, failure_reason, created_at, updated_at";
 
 export const MODEL_ARTIFACT_COLUMNS =
   "id, restaurant_id, dish_id, capture_id, job_id, artifact_version, format, storage_key, sha256_hex, byte_size, triangle_count, vertex_count, texture_count, pipeline_version, engine, engine_version, tool_versions, pipeline_config, dimensions, compression, quality_metrics, validation_status, validation_report, eligible_for_publish, published_at, created_at";
@@ -200,6 +204,9 @@ export function mapJobRow(
     dishId: row.dish_id,
     captureId: row.capture_id,
     status: row.status,
+    currentStage: row.current_stage,
+    progressPercent: row.progress_percent,
+    progressUpdatedAt: row.progress_updated_at,
     attemptCount: row.attempt_count,
     maxAttempts: row.max_attempts,
     workerId: row.worker_id,

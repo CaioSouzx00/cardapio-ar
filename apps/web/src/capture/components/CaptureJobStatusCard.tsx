@@ -12,10 +12,20 @@ const STATUS_LABELS: Record<CaptureProcessingStatus, string> = {
   failed: "Falhou",
 };
 
-function formatDuration(durationMs: number | null): string | null {
+export function formatProcessingDuration(durationMs: number | null): string | null {
   if (durationMs === null) return null;
   if (durationMs < 1_000) return `${durationMs} ms`;
-  return `${(durationMs / 1_000).toFixed(1)} s`;
+  if (durationMs < 60_000) return `${(durationMs / 1_000).toFixed(1)} s`;
+  const minutes = Math.floor(durationMs / 60_000);
+  const seconds = Math.round((durationMs % 60_000) / 1_000);
+  return `${minutes} min ${seconds} s`;
+}
+
+export function formatProcessingTimestamp(iso: string | null): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleString("pt-BR");
 }
 
 function formatByteSize(byteSize: number): string {
@@ -25,16 +35,24 @@ function formatByteSize(byteSize: number): string {
   return `${Math.max(1, Math.round(byteSize / 1024))} KB`;
 }
 
+type CaptureJobStatusCardProps = {
+  job: CaptureProcessingJobDto | null;
+  onRefresh?: () => void;
+  onReprocess?: () => void;
+  onRetakeCapture?: () => void;
+  reprocessing?: boolean;
+  defaultViewerOpen?: boolean;
+};
+
 export function CaptureJobStatusCard({
   job,
   onRefresh,
   onReprocess,
-}: {
-  job: CaptureProcessingJobDto | null;
-  onRefresh?: () => void;
-  onReprocess?: () => void;
-}) {
-  const [viewerOpen, setViewerOpen] = React.useState(false);
+  onRetakeCapture,
+  reprocessing = false,
+  defaultViewerOpen = false,
+}: CaptureJobStatusCardProps) {
+  const [viewerOpen, setViewerOpen] = React.useState(defaultViewerOpen);
 
   if (!job) {
     return (
@@ -42,19 +60,78 @@ export function CaptureJobStatusCard({
     );
   }
 
-  const durationLabel = formatDuration(job.durationMs);
+  const durationLabel = formatProcessingDuration(job.durationMs);
+  const queuedAtLabel = formatProcessingTimestamp(job.queuedAt);
+  const startedAtLabel = formatProcessingTimestamp(job.startedAt);
+  const finishedAtLabel = formatProcessingTimestamp(job.finishedAt);
   const active = job.status === "queued" || job.status === "processing";
   const artifact = job.modelArtifact;
+  const hasRealPercent = job.status === "processing" && job.progressPercent !== null;
 
   return (
-    <div className={`job-status-card status-${job.status}`} role="status" aria-live="polite">
+    <div
+      className={`job-status-card status-${job.status}`}
+      role="status"
+      aria-live="polite"
+      data-job-id={job.id}
+    >
       <div className="job-status-header">
-        <span className={`job-status-badge status-${job.status}`}>{STATUS_LABELS[job.status]}</span>
+        <span className={`job-status-badge status-${job.status}`}>
+          {job.statusLabel || STATUS_LABELS[job.status]}
+        </span>
         <span className="job-status-attempts">
           Tentativas: {job.attemptCount}/{job.maxAttempts}
         </span>
         {durationLabel && <span className="job-status-duration">Duração: {durationLabel}</span>}
       </div>
+
+      <p className="job-status-message">{job.statusMessage}</p>
+
+      {active && (
+        <div className="job-progress-box">
+          {job.currentStageLabel && (
+            <p className="job-status-meta">
+              <strong>Etapa atual:</strong> {job.currentStageLabel}
+            </p>
+          )}
+          {hasRealPercent ? (
+            <div className="job-real-progress">
+              <div className="job-real-progress-head">
+                <span>Progresso reportado pelo worker</span>
+                <strong>{job.progressPercent}%</strong>
+              </div>
+              <progress max={100} value={job.progressPercent ?? 0} />
+            </div>
+          ) : (
+            <p className="job-status-meta">Sem percentual informado pelo worker nesta etapa.</p>
+          )}
+        </div>
+      )}
+
+      <dl className="job-timestamps">
+        {queuedAtLabel && (
+          <div>
+            <dt>Na fila em</dt>
+            <dd>{queuedAtLabel}</dd>
+          </div>
+        )}
+        {startedAtLabel && (
+          <div>
+            <dt>Início</dt>
+            <dd>{startedAtLabel}</dd>
+          </div>
+        )}
+        {finishedAtLabel && (
+          <div>
+            <dt>Término</dt>
+            <dd>{finishedAtLabel}</dd>
+          </div>
+        )}
+      </dl>
+
+      {job.status === "succeeded" && job.nextStepMessage && (
+        <p className="job-status-next-step">{job.nextStepMessage}</p>
+      )}
 
       {artifact && (
         <div className="model-artifact-summary">
@@ -82,12 +159,8 @@ export function CaptureJobStatusCard({
             )}
           </div>
           <div className="job-status-actions">
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => setViewerOpen((open) => !open)}
-            >
-              {viewerOpen ? "Fechar prévia 3D" : "Visualizar modelo 3D"}
+            <button type="button" onClick={() => setViewerOpen((open) => !open)}>
+              {viewerOpen ? "Fechar revisão 3D" : "Revisar modelo 3D"}
             </button>
             <a className="secondary button-link" href={artifact.downloadUrl} download>
               Baixar GLB
@@ -101,26 +174,48 @@ export function CaptureJobStatusCard({
         </div>
       )}
 
-      {(active || (!active && onReprocess)) && (
-        <div className="job-status-actions">
-          {active && onRefresh && (
-            <button type="button" className="secondary" onClick={onRefresh}>
-              Atualizar status
-            </button>
+      {job.status === "failed" && (
+        <div className="job-failure-box">
+          {job.failureReason && (
+            <p className="job-status-error" role="alert">
+              Motivo da falha: {job.failureReason}
+            </p>
           )}
-          {!active && onReprocess && (
-            <button type="button" className="secondary" onClick={onReprocess}>
-              Reprocessar
-            </button>
-          )}
+          {job.nextStepMessage && <p className="job-status-next-step">{job.nextStepMessage}</p>}
         </div>
       )}
 
-      {job.status === "failed" && job.failureReason && (
-        <p className="job-status-error" role="alert">
-          Motivo da falha: {job.failureReason}
-        </p>
-      )}
+      <div className="job-status-actions">
+        {active && onRefresh && (
+          <button type="button" className="secondary" onClick={onRefresh}>
+            Atualizar status
+          </button>
+        )}
+        {job.status === "succeeded" && onReprocess && (
+          <button type="button" className="secondary" disabled={reprocessing} onClick={onReprocess}>
+            {reprocessing ? "Solicitando…" : "Reprocessar"}
+          </button>
+        )}
+        {job.status === "failed" && onReprocess && (
+          <button
+            type="button"
+            className={job.nextAction === "retry_processing" ? undefined : "secondary"}
+            disabled={reprocessing}
+            onClick={onReprocess}
+          >
+            {reprocessing ? "Reenviando…" : "Tentar novamente"}
+          </button>
+        )}
+        {job.status === "failed" && onRetakeCapture && (
+          <button
+            type="button"
+            className={job.nextAction === "retake_capture" ? undefined : "secondary"}
+            onClick={onRetakeCapture}
+          >
+            Refazer captura
+          </button>
+        )}
+      </div>
     </div>
   );
 }

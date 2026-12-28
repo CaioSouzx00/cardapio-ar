@@ -8,12 +8,14 @@ import type {
   DeletePhotoResult,
   DishCapture,
   DishCapturePhoto,
+  DishProcessingStatus,
   ReprocessCaptureResult,
   SubmitCaptureResult,
   UpsertCapturePhotoRecord,
   UpsertPhotoResult,
 } from "../../domain/capture.js";
 import {
+  assertValidCaptureJobTransition,
   CAPTURE_JOB_DEFAULT_MAX_ATTEMPTS,
   CAPTURE_OUTBOX_DEFAULT_MAX_ATTEMPTS,
   CAPTURE_OUTBOX_EVENT_TYPE,
@@ -231,6 +233,49 @@ export class InMemoryCaptureRepo implements CaptureRepository {
         processingJob: this.attachLatestArtifact(this.jobs.get(c.id) ?? null),
       }));
   }
+  async listDishProcessingStatuses(restaurantId: string): Promise<DishProcessingStatus[]> {
+    const out: DishProcessingStatus[] = [];
+    for (const [dishId, owner] of this.dishes.entries()) {
+      if (owner !== restaurantId) continue;
+      const found = await this.findDishProcessingStatus(restaurantId, dishId);
+      if (found) out.push(found);
+    }
+    return out;
+  }
+  async findDishProcessingStatus(
+    restaurantId: string,
+    dishId: string,
+  ): Promise<DishProcessingStatus | null> {
+    if (this.dishes.get(dishId) !== restaurantId) return null;
+    const dishCaptures = [...this.captures.values()]
+      .filter((c) => c.restaurantId === restaurantId && c.dishId === dishId)
+      .sort((a, b) => {
+        const aSubmitted = a.status === "submitted" ? 1 : 0;
+        const bSubmitted = b.status === "submitted" ? 1 : 0;
+        if (aSubmitted !== bSubmitted) return bSubmitted - aSubmitted;
+        const aSubMs = a.submittedAt?.getTime() ?? 0;
+        const bSubMs = b.submittedAt?.getTime() ?? 0;
+        if (aSubMs !== bSubMs) return bSubMs - aSubMs;
+        return b.createdAt.getTime() - a.createdAt.getTime();
+      });
+    const latest = dishCaptures[0];
+    if (!latest) {
+      return {
+        dishId,
+        latestCaptureId: null,
+        captureStatus: null,
+        photoCount: 0,
+        processingJob: null,
+      };
+    }
+    return {
+      dishId,
+      latestCaptureId: latest.id,
+      captureStatus: latest.status,
+      photoCount: latest.photos.length,
+      processingJob: this.attachLatestArtifact(this.jobs.get(latest.id) ?? null),
+    };
+  }
   async findById(restaurantId: string, dishId: string, captureId: string) {
     const found = this.captures.get(captureId);
     return found && found.restaurantId === restaurantId && found.dishId === dishId
@@ -380,6 +425,9 @@ export class InMemoryCaptureRepo implements CaptureRepository {
       dishId,
       captureId: capture.id,
       status: "queued",
+      currentStage: null,
+      progressPercent: null,
+      progressUpdatedAt: null,
       attemptCount: 0,
       maxAttempts: CAPTURE_JOB_DEFAULT_MAX_ATTEMPTS,
       workerId: null,
@@ -440,6 +488,9 @@ export class InMemoryCaptureRepo implements CaptureRepository {
     if (existingJob && (existingJob.status === "queued" || existingJob.status === "processing")) {
       return { kind: "in_progress" };
     }
+    if (existingJob) {
+      assertValidCaptureJobTransition(existingJob.status, "queued");
+    }
 
     const now = new Date();
     const job: CaptureProcessingJob = {
@@ -448,6 +499,9 @@ export class InMemoryCaptureRepo implements CaptureRepository {
       dishId,
       captureId: capture.id,
       status: "queued",
+      currentStage: null,
+      progressPercent: null,
+      progressUpdatedAt: null,
       attemptCount: 0,
       maxAttempts: CAPTURE_JOB_DEFAULT_MAX_ATTEMPTS,
       workerId: null,

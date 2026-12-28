@@ -9,7 +9,7 @@ Monorepo em TypeScript para cardápio digital de restaurantes com preparação p
 - **Mesas e QR Codes (`/admin`)**: cadastro de mesas, ativação/desativação, geração de QR Code para download/impressão e rotação do token público.
 - **Cardápio público (`/menu/:token` e `GET /dishes`)**: exibição rápida de pratos ativos agrupados por categoria, com cache HTTP/ETag em `GET /public/tables/:token`.
 - **Captura guiada de fotos 3D (`/admin/dishes/:id/capture`)**: fluxo mobile-first com checklist de preparo, câmera traseira guiada (`getUserMedia` + fallback de upload), rascunho local em `IndexedDB`, validação do protocolo `v1` no cliente e no servidor, remoção de metadados EXIF/GPS/XMP/COM e gravação fora de diretórios públicos.
-- **Worker assíncrono (`apps/worker` + `apps/photogrammetry-worker`)**: relay de Transactional Outbox (`capture_outbox_events`), fila Redis/BullMQ (`capture-processing`), consumidor idempotente com heartbeat, retry limitado com backoff exponencial + jitter, pipeline Python isolado de reconstrução/otimização GLB (Meshopt/KTX2 + `gltf-validator`), artefatos versionados imutáveis (`capture_model_artifacts`) e prévia 3D autenticada no painel.
+- **Worker assíncrono (`apps/worker` + `apps/photogrammetry-worker`)**: relay de Transactional Outbox (`capture_outbox_events`), fila Redis/BullMQ (`capture-processing`), consumidor idempotente com heartbeat, retry limitado com backoff exponencial + jitter, pipeline Python isolado de reconstrução/otimização GLB (Meshopt/KTX2 + `gltf-validator`), artefatos versionados imutáveis (`capture_model_artifacts`), consulta de status por prato/captura (`GET /admin/dishes/processing-status`, `GET /admin/dishes/:id/processing-status`, `GET /admin/dishes/:id/captures/:captureId/job`), atualização no painel com polling moderado/backoff e prévia 3D autenticada.
 
 ## Estrutura do repositório
 
@@ -18,7 +18,7 @@ Monorepo em TypeScript para cardápio digital de restaurantes com preparação p
 ├── .github/workflows/ci.yml      # Pipeline de CI (format:check, lint, typecheck, test, build)
 ├── apps/
 │   ├── api/                      # API Hono + PostgreSQL (pg)
-│   │   ├── migrations/           # Migrations SQL numeradas (001 a 007)
+│   │   ├── migrations/           # Migrations SQL numeradas (001 a 008)
 │   │   ├── scripts/              # Bootstrap inicial do administrador (bootstrap-admin.ts)
 │   │   └── src/
 │   │       ├── domain/           # Entidades, erros e interfaces de repositório
@@ -92,7 +92,7 @@ Antes de iniciar a API ou executar o bootstrap, gere e preencha no `.env`:
 docker compose --env-file .env -f infra/docker/docker-compose.yml up -d
 ```
 
-Aplique **todas as 7 migrations** na ordem (`001` a `007`):
+Aplique **todas as 8 migrations** na ordem (`001` a `008`):
 
 **Linux / macOS (com `psql` local e `.env` carregado):**
 

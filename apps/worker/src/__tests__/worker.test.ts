@@ -12,11 +12,13 @@ import { NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import { MeshoptDecoder } from "meshoptimizer";
 import {
+  assertValidCaptureJobTransition,
   CAPTURE_OUTBOX_EVENT_TYPE,
   CAPTURE_REQUIRED_SLOTS,
   MODEL_HARD_MAX_BYTE_SIZE,
   MODEL_TARGET_MAX_BYTE_SIZE,
   type CaptureProcessingJobPayload,
+  type CaptureProcessingStage,
 } from "@cardapio/contracts";
 import { computeBackoffDelayMs, sanitizeFailureReason } from "../application/backoff.js";
 import { CaptureJobRunner } from "../application/capture-job-processor.js";
@@ -28,6 +30,7 @@ import {
   type CaptureJobRepository,
   type CapturePhotoInput,
   type CaptureProcessor,
+  type CaptureProgressUpdate,
   type CaptureQueuePublisher,
   type ClaimJobResult,
   type CompletedModelArtifact,
@@ -61,6 +64,9 @@ type StoredJob = {
   dishId: string;
   captureId: string;
   status: "queued" | "processing" | "succeeded" | "failed";
+  currentStage: CaptureProcessingStage | null;
+  progressPercent: number | null;
+  progressUpdatedAt: Date | null;
   attemptCount: number;
   maxAttempts: number;
   workerId: string | null;
@@ -150,6 +156,7 @@ class InMemoryJobRepo implements CaptureJobRepository {
   jobs = new Map<string, StoredJob>();
   photos = new Map<string, CapturePhotoInput[]>();
   artifacts: CompletedModelArtifact[] = [];
+  progressUpdates: CaptureProgressUpdate[] = [];
   heartbeatCalls = 0;
   nowMs = () => Date.now();
 
@@ -177,8 +184,16 @@ class InMemoryJobRepo implements CaptureJobRepository {
       return { kind: "active_elsewhere" };
     }
 
+    const previousStatus = job.status;
+    assertValidCaptureJobTransition(previousStatus, "processing", {
+      allowStaleReclaim: previousStatus === "processing",
+    });
+
     const now = new Date(this.nowMs());
     job.status = "processing";
+    job.currentStage = null;
+    job.progressPercent = null;
+    job.progressUpdatedAt = null;
     job.workerId = input.workerId;
     job.attemptCount += 1;
     job.startedAt = job.startedAt ?? now;
@@ -192,6 +207,7 @@ class InMemoryJobRepo implements CaptureJobRepository {
         dishId: job.dishId,
         captureId: job.captureId,
         status: job.status,
+        previousStatus,
         attemptCount: job.attemptCount,
         maxAttempts: job.maxAttempts,
         workerId: input.workerId,
@@ -210,6 +226,22 @@ class InMemoryJobRepo implements CaptureJobRepository {
     return true;
   }
 
+  async updateProgress(
+    jobId: string,
+    workerId: string,
+    update: CaptureProgressUpdate,
+  ): Promise<boolean> {
+    const job = this.jobs.get(jobId);
+    if (!job || job.status !== "processing" || job.workerId !== workerId) return false;
+    const now = new Date(this.nowMs());
+    job.currentStage = update.stage;
+    job.progressPercent = update.progressPercent;
+    job.progressUpdatedAt = now;
+    job.lastHeartbeatAt = now;
+    this.progressUpdates.push(update);
+    return true;
+  }
+
   async markSucceeded(
     jobId: string,
     workerId: string,
@@ -218,7 +250,11 @@ class InMemoryJobRepo implements CaptureJobRepository {
   ): Promise<boolean> {
     const job = this.jobs.get(jobId);
     if (!job || job.status !== "processing" || job.workerId !== workerId) return false;
+    assertValidCaptureJobTransition(job.status, "succeeded");
     job.status = "succeeded";
+    job.currentStage = null;
+    job.progressPercent = null;
+    job.progressUpdatedAt = null;
     job.finishedAt = new Date(this.nowMs());
     job.durationMs = durationMs;
     job.failureCode = null;
@@ -237,7 +273,11 @@ class InMemoryJobRepo implements CaptureJobRepository {
   ): Promise<void> {
     const job = this.jobs.get(jobId);
     if (!job || job.status !== "processing" || job.workerId !== workerId) return;
+    assertValidCaptureJobTransition(job.status, "queued");
     job.status = "queued";
+    job.currentStage = null;
+    job.progressPercent = null;
+    job.progressUpdatedAt = null;
     job.workerId = null;
     job.failureCode = failureCode;
     job.failureReason = failureReason;
@@ -252,7 +292,11 @@ class InMemoryJobRepo implements CaptureJobRepository {
   ): Promise<boolean> {
     const job = this.jobs.get(jobId);
     if (!job || job.status !== "processing" || job.workerId !== workerId) return false;
+    assertValidCaptureJobTransition(job.status, "failed");
     job.status = "failed";
+    job.currentStage = null;
+    job.progressPercent = null;
+    job.progressUpdatedAt = null;
     job.finishedAt = new Date(this.nowMs());
     job.durationMs = durationMs;
     job.failureCode = failureCode;
@@ -268,6 +312,9 @@ function makeQueuedJob(maxAttempts = 3): StoredJob {
     dishId: DISH_ID,
     captureId: CAPTURE_ID,
     status: "queued",
+    currentStage: null,
+    progressPercent: null,
+    progressUpdatedAt: null,
     attemptCount: 0,
     maxAttempts,
     workerId: null,
@@ -439,9 +486,16 @@ describe("worker outbox relay, idempotency, heartbeat, retries, and failure hand
     const outcome = await runner.execute(makePayload(), 0);
     assert.equal(outcome.kind, "succeeded");
     assert.equal(jobRepo.jobs.get(JOB_ID)?.status, "succeeded");
+    assert.equal(jobRepo.jobs.get(JOB_ID)?.currentStage, null);
+    assert.equal(jobRepo.jobs.get(JOB_ID)?.progressPercent, null);
     assert.equal(jobRepo.jobs.get(JOB_ID)?.attemptCount, 1);
     assert.ok((jobRepo.jobs.get(JOB_ID)?.durationMs ?? -1) >= 0);
     assert.ok(jobRepo.heartbeatCalls >= 1);
+    assert.ok(
+      jobRepo.progressUpdates.some(
+        (u) => u.stage === "photo_validation" && u.progressPercent === 100,
+      ),
+    );
 
     // Duplicate message delivery after completion is a safe no-op.
     const duplicate = await runner.execute(makePayload(), 0);
@@ -561,13 +615,18 @@ describe("worker outbox relay, idempotency, heartbeat, retries, and failure hand
     assert.equal(jobRepo.jobs.get(JOB_ID)?.failureCode, "processing_timeout");
   });
 
-  it("sanitizes filesystem paths and control characters from failure messages", () => {
+  it("sanitizes filesystem paths, URLs, stack traces, and control characters from failure messages", () => {
     const cleaned = sanitizeFailureReason(
-      new Error("Failed reading /var/lib/captures/secret.jpg\nand C:\\Users\\admin\\key"),
+      new Error(
+        "Failed reading /var/lib/captures/secret.jpg\nand C:\\Users\\admin\\key at Worker.run (/app/src/index.ts:10:2) redis://user:pass@127.0.0.1:6379",
+      ),
       "fallback",
     );
     assert.equal(cleaned.includes("/var/lib"), false);
     assert.equal(cleaned.includes("C:\\Users"), false);
+    assert.equal(cleaned.includes("redis://"), false);
+    assert.equal(cleaned.includes("127.0.0.1"), false);
+    assert.equal(cleaned.includes("/app/src"), false);
     assert.equal(cleaned.includes("\n"), false);
   });
 });
@@ -855,6 +914,17 @@ sys.exit(2)
     const outcome1 = await runner.execute(makePayload(), 0);
     assert.equal(outcome1.kind, "succeeded");
     assert.equal(jobRepo.artifacts.length, 1);
+    assert.ok(
+      jobRepo.progressUpdates.some((u) => u.stage === "ingest" && u.progressPercent === 100),
+    );
+    assert.ok(
+      jobRepo.progressUpdates.some(
+        (u) => u.stage === "photogrammetry" && u.progressPercent === null,
+      ),
+    );
+    assert.ok(
+      jobRepo.progressUpdates.some((u) => u.stage === "store" && u.progressPercent === null),
+    );
 
     const artifact1 = jobRepo.artifacts[0]!;
     assert.equal(artifact1.artifactVersion, 1);
