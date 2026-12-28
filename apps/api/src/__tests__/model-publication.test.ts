@@ -12,9 +12,9 @@ import {
   type ModelRejectionNextAction,
 } from "@cardapio/contracts";
 import { createApp } from "../app.js";
-import { hashPassword } from "../application/password.js";
-import type { CaptureModelArtifact, DishCapture } from "../domain/capture.js";
-import type { Dish, DishRepository } from "../domain/dish.js";
+import { hashPassword } from "../modules/auth/application/password.js";
+import type { CaptureModelArtifact, DishCapture } from "../modules/captures/domain/capture.js";
+import type { Dish, DishRepository } from "../modules/dishes/domain/dish.js";
 import type {
   DishModelOverview,
   ModelAuditEntry,
@@ -22,15 +22,15 @@ import type {
   PublishModelOutcome,
   RejectModelOutcome,
   UnpublishModelOutcome,
-} from "../domain/model-publication.js";
+} from "../modules/models/domain/model-publication.js";
 import type {
   PublicMenuModelAsset,
   PublicMenuResolution,
   TableRepository,
-} from "../domain/table.js";
-import { LocalModelStorage } from "../infrastructure/local-model-storage.js";
-import { LocalPhotoStorage } from "../infrastructure/local-photo-storage.js";
-import { PublicMenuCache } from "../infrastructure/public-menu-cache.js";
+} from "../modules/tables/domain/table.js";
+import { LocalModelStorage } from "../modules/captures/infrastructure/local-model-storage.js";
+import { LocalPhotoStorage } from "../modules/captures/infrastructure/local-photo-storage.js";
+import { PublicMenuCache } from "../shared/cache/public-menu-cache.js";
 import { noopLogger } from "../shared/logging/logger.js";
 import {
   DISH_A,

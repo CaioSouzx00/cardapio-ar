@@ -4,7 +4,7 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { dishInputSchema, dishListQuerySchema } from "@cardapio/contracts";
 import type { DishUseCases } from "../application/dishes.js";
 import type { Dish, DishConflictError } from "../domain/dish.js";
-import type { AppEnvironment } from "./http-guards.js";
+import type { AppEnvironment } from "../../../shared/http/http-guards.js";
 
 export const DISH_ERROR_STATUS = {
   dish_conflict: 409,

@@ -4,8 +4,8 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { rejectModelRequestSchema, uuidParamSchema } from "@cardapio/contracts";
 import type { ModelPublicationUseCases } from "../application/model-publication.js";
 import type { ModelPublicationDomainError } from "../domain/model-publication.js";
-import { toDishModelOverviewDto } from "./capture-mapper.js";
-import { parseJsonSafely, type AppEnvironment } from "./http-guards.js";
+import { toDishModelOverviewDto } from "../../captures/http/capture-mapper.js";
+import { parseJsonSafely, type AppEnvironment } from "../../../shared/http/http-guards.js";
 
 export const MODEL_PUBLICATION_ERROR_STATUS = {
   dish_or_model_not_found: 404,

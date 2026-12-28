@@ -1,6 +1,6 @@
 import { deleteCookie, getCookie } from "hono/cookie";
 import type { MiddlewareHandler } from "hono";
-import type { AuthRepository } from "../../../domain/auth.js";
+import type { AuthRepository } from "../domain/auth.js";
 import type { AppEnvironment } from "../../../shared/http/app-environment.js";
 import { nextSessionIdleExpiry, tokenDigest } from "../application/session-policy.js";
 

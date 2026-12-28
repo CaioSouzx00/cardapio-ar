@@ -18,7 +18,7 @@ import {
   type ModelArtifactStorage,
   type PhotoStorage,
 } from "../domain/capture.js";
-import type { Logger } from "../shared/logging/logger.js";
+import type { Logger } from "../../../shared/logging/logger.js";
 import { sanitizeAndInspectCaptureImage } from "./image-sanitizer.js";
 
 export class CaptureUseCases {

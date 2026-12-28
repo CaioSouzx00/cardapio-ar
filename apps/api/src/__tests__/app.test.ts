@@ -1,20 +1,24 @@
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
-import type { AuthenticatedSession, AuthRepository, AdminUser } from "../domain/auth.js";
-import type { CaptureRepository } from "../domain/capture.js";
-import type { Dish, DishRepository } from "../domain/dish.js";
-import type { ModelPublicationRepository } from "../domain/model-publication.js";
-import type { TableRepository } from "../domain/table.js";
+import type {
+  AuthenticatedSession,
+  AuthRepository,
+  AdminUser,
+} from "../modules/auth/domain/auth.js";
+import type { CaptureRepository } from "../modules/captures/domain/capture.js";
+import type { Dish, DishRepository } from "../modules/dishes/domain/dish.js";
+import type { ModelPublicationRepository } from "../modules/models/domain/model-publication.js";
+import type { TableRepository } from "../modules/tables/domain/table.js";
 import { createApp } from "../app.js";
 import { parseApiConfig } from "../config.js";
-import { PublicMenuCache } from "../infrastructure/public-menu-cache.js";
-import { hashPassword } from "../application/password.js";
+import { PublicMenuCache } from "../shared/cache/public-menu-cache.js";
+import { hashPassword } from "../modules/auth/application/password.js";
 import {
   decryptTotpSecret,
   encryptTotpSecret,
   matchingTotpStep,
   totpCodeAtStep,
-} from "../application/totp.js";
+} from "../modules/auth/application/totp.js";
 import { DomainError } from "../shared/errors/domain-error.js";
 import { mergeErrorStatusMaps } from "../shared/http/error-mapper.js";
 import { createJsonLogger, noopLogger, type Logger } from "../shared/logging/logger.js";

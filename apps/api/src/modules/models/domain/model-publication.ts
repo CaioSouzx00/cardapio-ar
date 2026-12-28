@@ -3,8 +3,8 @@ import type {
   ModelRejectionNextAction,
   ModelValidationReport,
 } from "@cardapio/contracts";
-import { DomainError } from "../shared/errors/domain-error.js";
-import type { CaptureModelArtifact, CaptureOutboxEvent } from "./capture.js";
+import { DomainError } from "../../../shared/errors/domain-error.js";
+import type { CaptureModelArtifact, CaptureOutboxEvent } from "../../captures/domain/capture.js";
 
 export type ModelAuditEntry = {
   id: string;

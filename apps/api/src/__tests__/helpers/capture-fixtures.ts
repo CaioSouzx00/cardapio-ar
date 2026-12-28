@@ -13,7 +13,7 @@ import type {
   SubmitCaptureResult,
   UpsertCapturePhotoRecord,
   UpsertPhotoResult,
-} from "../../domain/capture.js";
+} from "../../modules/captures/domain/capture.js";
 import {
   assertValidCaptureJobTransition,
   CAPTURE_JOB_DEFAULT_MAX_ATTEMPTS,
@@ -22,9 +22,13 @@ import {
   CAPTURE_REQUIRED_SLOTS,
   evaluateCaptureProtocol,
 } from "@cardapio/contracts";
-import type { AdminUser, AuthRepository, AuthenticatedSession } from "../../domain/auth.js";
+import type {
+  AdminUser,
+  AuthRepository,
+  AuthenticatedSession,
+} from "../../modules/auth/domain/auth.js";
 import { createApp } from "../../app.js";
-import { encryptTotpSecret, totpCodeAtStep } from "../../application/totp.js";
+import { encryptTotpSecret, totpCodeAtStep } from "../../modules/auth/application/totp.js";
 
 export const TEST_ORIGIN = "http://localhost:5173";
 export const RESTAURANT_A = "11111111-1111-4111-8111-111111111111";

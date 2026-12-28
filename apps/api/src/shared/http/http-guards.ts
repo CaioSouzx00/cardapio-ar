@@ -1,5 +1,5 @@
 import type { MiddlewareHandler } from "hono";
-import type { AppEnvironment } from "../shared/http/app-environment.js";
+import type { AppEnvironment } from "./app-environment.js";
 
 export type { AppEnvironment };
 

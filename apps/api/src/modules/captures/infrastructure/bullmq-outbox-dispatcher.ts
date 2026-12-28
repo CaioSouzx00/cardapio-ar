@@ -6,7 +6,7 @@ import {
   type CaptureProcessingJobPayload,
 } from "@cardapio/contracts";
 import type { CaptureOutboxDispatcher, CaptureOutboxEvent } from "../domain/capture.js";
-import type { Logger } from "../shared/logging/logger.js";
+import type { Logger } from "../../../shared/logging/logger.js";
 
 const DISPATCH_TIMEOUT_MS = 1_500;
 

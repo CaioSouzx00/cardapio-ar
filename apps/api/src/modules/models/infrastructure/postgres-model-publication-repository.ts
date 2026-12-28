@@ -9,7 +9,7 @@ import {
   type ModelAuditAction,
   type ModelRejectionNextAction,
 } from "@cardapio/contracts";
-import type { CaptureModelArtifact } from "../domain/capture.js";
+import type { CaptureModelArtifact } from "../../captures/domain/capture.js";
 import type {
   DishModelOverview,
   ModelAuditEntry,
@@ -28,7 +28,7 @@ import {
   type ModelArtifactRow,
   type OutboxRow,
   JOB_COLUMNS,
-} from "./capture-row-mapper.js";
+} from "../../captures/infrastructure/capture-row-mapper.js";
 
 type DishLockRow = {
   id: string;

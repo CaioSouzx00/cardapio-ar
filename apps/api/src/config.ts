@@ -1,7 +1,7 @@
 import { z } from "@cardapio/contracts";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { encryptionKeyFromEnv } from "./application/totp.js";
+import { encryptionKeyFromEnv } from "./modules/auth/application/totp.js";
 
 const DEFAULT_PUBLIC_APP_ORIGIN = "http://localhost:5173";
 

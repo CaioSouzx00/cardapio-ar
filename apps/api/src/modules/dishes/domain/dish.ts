@@ -1,5 +1,5 @@
 import type { DishCategory, DishInput } from "@cardapio/contracts";
-import { DomainError } from "../shared/errors/domain-error.js";
+import { DomainError } from "../../../shared/errors/domain-error.js";
 
 export type Dish = DishInput & {
   id: string;

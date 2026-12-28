@@ -2,10 +2,10 @@ import { createHash, randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
 import { tableInputSchema, uuidParamSchema } from "@cardapio/contracts";
-import type { ModelArtifactStorage } from "../domain/capture.js";
+import type { ModelArtifactStorage } from "../../captures/domain/capture.js";
 import type { DiningTable, TableRepository } from "../domain/table.js";
-import type { PublicMenuCache } from "../infrastructure/public-menu-cache.js";
-import type { AppEnvironment } from "./http-guards.js";
+import type { PublicMenuCache } from "../../../shared/cache/public-menu-cache.js";
+import type { AppEnvironment } from "../../../shared/http/http-guards.js";
 
 const PUBLIC_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 

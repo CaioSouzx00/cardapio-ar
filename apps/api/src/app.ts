@@ -1,32 +1,38 @@
 import { compress } from "hono/compress";
 import { Hono } from "hono";
-import type { AuthRepository } from "./domain/auth.js";
+import type { AuthRepository } from "./modules/auth/domain/auth.js";
 import type {
   CaptureOutboxDispatcher,
   CaptureRepository,
   ModelArtifactStorage,
   PhotoStorage,
-} from "./domain/capture.js";
-import type { DishRepository } from "./domain/dish.js";
-import type { ModelPublicationRepository } from "./domain/model-publication.js";
-import type { TableRepository } from "./domain/table.js";
-import { CaptureUseCases } from "./application/captures.js";
-import { DishUseCases } from "./application/dishes.js";
-import { ModelPublicationUseCases } from "./application/model-publication.js";
-import type { PublicMenuCache } from "./infrastructure/public-menu-cache.js";
+} from "./modules/captures/domain/capture.js";
+import type { DishRepository } from "./modules/dishes/domain/dish.js";
+import type { ModelPublicationRepository } from "./modules/models/domain/model-publication.js";
+import type { TableRepository } from "./modules/tables/domain/table.js";
+import { CaptureUseCases } from "./modules/captures/application/captures.js";
+import { DishUseCases } from "./modules/dishes/application/dishes.js";
+import { ModelPublicationUseCases } from "./modules/models/application/model-publication.js";
+import type { PublicMenuCache } from "./shared/cache/public-menu-cache.js";
 import { resolveSessionCookieName } from "./modules/auth/application/session-policy.js";
 import { createRequireSession } from "./modules/auth/http/require-session.js";
 import { createHealthRoutes, type ReadinessChecks } from "./modules/health/http.js";
-import { createAuthRoutes } from "./presentation/auth-routes.js";
-import { CAPTURE_ERROR_STATUS, createCaptureRoutes } from "./presentation/capture-routes.js";
+import { createAuthRoutes } from "./modules/auth/http/auth-routes.js";
+import {
+  CAPTURE_ERROR_STATUS,
+  createCaptureRoutes,
+} from "./modules/captures/http/capture-routes.js";
 import {
   createDishRoutes,
   createPublicDishRoutes,
   DISH_ERROR_STATUS,
-} from "./presentation/dish-routes.js";
-import { requireSameOriginNoStore } from "./presentation/http-guards.js";
-import { createModelRoutes, MODEL_PUBLICATION_ERROR_STATUS } from "./presentation/model-routes.js";
-import { createTableRoutes } from "./presentation/table-routes.js";
+} from "./modules/dishes/http/dish-routes.js";
+import { requireSameOriginNoStore } from "./shared/http/http-guards.js";
+import {
+  createModelRoutes,
+  MODEL_PUBLICATION_ERROR_STATUS,
+} from "./modules/models/http/model-routes.js";
+import { createTableRoutes } from "./modules/tables/http/table-routes.js";
 import type { AppEnvironment } from "./shared/http/app-environment.js";
 import { createApiErrorHandler, mergeErrorStatusMaps } from "./shared/http/error-mapper.js";
 import type { Logger } from "./shared/logging/logger.js";

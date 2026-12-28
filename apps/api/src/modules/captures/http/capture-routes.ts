@@ -12,13 +12,13 @@ import {
 } from "@cardapio/contracts";
 import type { CaptureUseCases } from "../application/captures.js";
 import { CaptureDomainError } from "../domain/capture.js";
-import type { Logger } from "../shared/logging/logger.js";
+import type { Logger } from "../../../shared/logging/logger.js";
 import {
   toCaptureProcessingJobDto,
   toCaptureSessionDto,
   toDishProcessingStatusDto,
 } from "./capture-mapper.js";
-import { parseJsonSafely, type AppEnvironment } from "./http-guards.js";
+import { parseJsonSafely, type AppEnvironment } from "../../../shared/http/http-guards.js";
 
 export const CAPTURE_ERROR_STATUS = {
   dish_not_found: 404,

@@ -3,7 +3,7 @@ import type {
   CaptureModelArtifact,
   CaptureOutboxDispatcher,
   ModelArtifactStorage,
-} from "../domain/capture.js";
+} from "../../captures/domain/capture.js";
 import {
   ModelPublicationDomainError,
   type DishModelOverview,
@@ -13,7 +13,7 @@ import {
   type RejectModelOutcome,
   type UnpublishModelOutcome,
 } from "../domain/model-publication.js";
-import type { Logger } from "../shared/logging/logger.js";
+import type { Logger } from "../../../shared/logging/logger.js";
 
 export class ModelPublicationUseCases {
   constructor(

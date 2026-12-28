@@ -20,7 +20,7 @@ import type {
   ModelValidationStatus,
   PipelineConfigSnapshot,
 } from "@cardapio/contracts";
-import { DomainError } from "../shared/errors/domain-error.js";
+import { DomainError } from "../../../shared/errors/domain-error.js";
 
 export type DishCapturePhoto = {
   id: string;

@@ -11,15 +11,18 @@ import {
   evaluateCaptureProtocol,
 } from "@cardapio/contracts";
 import { createApp } from "../app.js";
-import { sanitizeAndInspectCaptureImage } from "../application/image-sanitizer.js";
-import { hashPassword } from "../application/password.js";
-import { CaptureDomainError, type CaptureModelArtifact } from "../domain/capture.js";
-import type { DishRepository } from "../domain/dish.js";
-import type { ModelPublicationRepository } from "../domain/model-publication.js";
-import type { TableRepository } from "../domain/table.js";
-import { LocalModelStorage } from "../infrastructure/local-model-storage.js";
-import { LocalPhotoStorage } from "../infrastructure/local-photo-storage.js";
-import { PublicMenuCache } from "../infrastructure/public-menu-cache.js";
+import { sanitizeAndInspectCaptureImage } from "../modules/captures/application/image-sanitizer.js";
+import { hashPassword } from "../modules/auth/application/password.js";
+import {
+  CaptureDomainError,
+  type CaptureModelArtifact,
+} from "../modules/captures/domain/capture.js";
+import type { DishRepository } from "../modules/dishes/domain/dish.js";
+import type { ModelPublicationRepository } from "../modules/models/domain/model-publication.js";
+import type { TableRepository } from "../modules/tables/domain/table.js";
+import { LocalModelStorage } from "../modules/captures/infrastructure/local-model-storage.js";
+import { LocalPhotoStorage } from "../modules/captures/infrastructure/local-photo-storage.js";
+import { PublicMenuCache } from "../shared/cache/public-menu-cache.js";
 import { noopLogger } from "../shared/logging/logger.js";
 import {
   DISH_A,

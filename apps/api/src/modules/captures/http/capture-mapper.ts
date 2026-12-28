@@ -14,7 +14,7 @@ import type {
   DishCapture,
   DishProcessingStatus,
 } from "../domain/capture.js";
-import type { DishModelOverview, ModelAuditEntry } from "../domain/model-publication.js";
+import type { DishModelOverview, ModelAuditEntry } from "../../models/domain/model-publication.js";
 
 export function toCaptureModelArtifactDto(artifact: CaptureModelArtifact): CaptureModelArtifactDto {
   return {

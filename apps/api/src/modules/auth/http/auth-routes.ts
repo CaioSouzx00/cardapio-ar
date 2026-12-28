@@ -10,9 +10,9 @@ import {
   computeSessionExpirations,
   generateSessionToken,
   tokenDigest,
-} from "../modules/auth/application/session-policy.js";
-import type { Logger } from "../shared/logging/logger.js";
-import { createLoginRateLimiter, type AppEnvironment } from "./http-guards.js";
+} from "../application/session-policy.js";
+import type { Logger } from "../../../shared/logging/logger.js";
+import { createLoginRateLimiter, type AppEnvironment } from "../../../shared/http/http-guards.js";
 
 const RATE_MAX_ACCOUNT_FAILURES = 5;
 const RATE_MAX_CLIENT_FAILURES = 30;

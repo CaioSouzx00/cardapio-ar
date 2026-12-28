@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import dotenv from "dotenv";
 import { fileURLToPath } from "node:url";
 import { Pool } from "pg";
-import { hashPassword } from "../src/application/password.js";
-import { encryptTotpSecret, encryptionKeyFromEnv } from "../src/application/totp.js";
+import { hashPassword } from "../src/modules/auth/application/password.js";
+import { encryptTotpSecret, encryptionKeyFromEnv } from "../src/modules/auth/application/totp.js";
 
 dotenv.config({ path: fileURLToPath(new URL("../../../.env", import.meta.url)) });
 
