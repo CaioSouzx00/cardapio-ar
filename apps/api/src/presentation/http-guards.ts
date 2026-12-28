@@ -3,6 +3,7 @@ import type { HttpBindings } from "@hono/node-server";
 import type { AuthenticatedSession } from "../domain/auth.js";
 import { CaptureDomainError } from "../domain/capture.js";
 import { DishConflictError } from "../domain/dish.js";
+import { ModelPublicationDomainError } from "../domain/model-publication.js";
 
 export type AppEnvironment = {
   Bindings: HttpBindings;
@@ -27,6 +28,12 @@ const CAPTURE_ERROR_STATUS = {
   photo_too_large: 413,
 } as const satisfies Record<CaptureDomainError["code"], number>;
 
+const MODEL_PUBLICATION_ERROR_STATUS = {
+  dish_or_model_not_found: 404,
+  model_not_validated: 422,
+  processing_in_progress: 409,
+} as const satisfies Record<ModelPublicationDomainError["code"], number>;
+
 export function requireSameOriginNoStore(
   publicAppOrigin: string,
 ): MiddlewareHandler<AppEnvironment> {
@@ -43,6 +50,9 @@ export function requireSameOriginNoStore(
 export function mapApiErrorToResponse(error: Error, c: Context<AppEnvironment>) {
   if (error instanceof DishConflictError) {
     return c.json({ error: "dish_conflict" }, 409);
+  }
+  if (error instanceof ModelPublicationDomainError) {
+    return c.json({ error: error.code }, MODEL_PUBLICATION_ERROR_STATUS[error.code]);
   }
   if (error instanceof CaptureDomainError) {
     return c.json(

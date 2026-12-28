@@ -4,7 +4,9 @@ import {
   type CaptureModelArtifactDto,
   type CaptureProcessingJobDto,
   type CaptureSessionDto,
+  type DishModelOverviewDto,
   type DishProcessingStatusDto,
+  type ModelAuditEntryDto,
 } from "@cardapio/contracts";
 import type {
   CaptureModelArtifact,
@@ -12,6 +14,7 @@ import type {
   DishCapture,
   DishProcessingStatus,
 } from "../domain/capture.js";
+import type { DishModelOverview, ModelAuditEntry } from "../domain/model-publication.js";
 
 export function toCaptureModelArtifactDto(artifact: CaptureModelArtifact): CaptureModelArtifactDto {
   return {
@@ -37,8 +40,40 @@ export function toCaptureModelArtifactDto(artifact: CaptureModelArtifact): Captu
     validationReport: artifact.validationReport,
     eligibleForPublish: artifact.eligibleForPublish,
     publishedAt: artifact.publishedAt ? artifact.publishedAt.toISOString() : null,
-    downloadUrl: `/api/admin/dishes/${encodeURIComponent(artifact.dishId)}/captures/${encodeURIComponent(artifact.captureId)}/model`,
+    reviewStatus: artifact.reviewStatus,
+    isCurrentlyPublished: artifact.isCurrentlyPublished,
+    reviewedAt: artifact.reviewedAt ? artifact.reviewedAt.toISOString() : null,
+    reviewedByEmail: artifact.reviewedByEmail,
+    rejectionReason: artifact.rejectionReason,
+    requestedNextAction: artifact.requestedNextAction,
+    downloadUrl: `/api/admin/dishes/${encodeURIComponent(artifact.dishId)}/models/${encodeURIComponent(artifact.id)}`,
     createdAt: artifact.createdAt.toISOString(),
+  };
+}
+
+export function toModelAuditEntryDto(entry: ModelAuditEntry): ModelAuditEntryDto {
+  return {
+    id: entry.id,
+    dishId: entry.dishId,
+    artifactId: entry.artifactId,
+    artifactVersion: entry.artifactVersion,
+    previousArtifactId: entry.previousArtifactId,
+    previousArtifactVersion: entry.previousArtifactVersion,
+    action: entry.action,
+    actorUserId: entry.actorUserId,
+    actorEmail: entry.actorEmail,
+    reason: entry.reason,
+    createdAt: entry.createdAt.toISOString(),
+  };
+}
+
+export function toDishModelOverviewDto(overview: DishModelOverview): DishModelOverviewDto {
+  return {
+    dishId: overview.dishId,
+    publishedArtifactId: overview.publishedArtifactId,
+    publishedArtifactVersion: overview.publishedArtifactVersion,
+    artifacts: overview.artifacts.map(toCaptureModelArtifactDto),
+    auditLogs: overview.auditLogs.map(toModelAuditEntryDto),
   };
 }
 

@@ -11,9 +11,12 @@ import type {
   PhotoStorage,
 } from "./domain/capture.js";
 import type { DishRepository } from "./domain/dish.js";
+import type { ModelPublicationRepository } from "./domain/model-publication.js";
 import type { TableRepository } from "./domain/table.js";
 import { CaptureUseCases } from "./application/captures.js";
 import { DishUseCases } from "./application/dishes.js";
+import { ModelPublicationUseCases } from "./application/model-publication.js";
+import { PublicMenuCache } from "./infrastructure/public-menu-cache.js";
 import { createAuthRoutes, tokenDigest } from "./presentation/auth-routes.js";
 import { createCaptureRoutes } from "./presentation/capture-routes.js";
 import { createDishRoutes, toDishDto } from "./presentation/dish-routes.js";
@@ -22,6 +25,7 @@ import {
   requireSameOriginNoStore,
   type AppEnvironment,
 } from "./presentation/http-guards.js";
+import { createModelRoutes } from "./presentation/model-routes.js";
 import { createTableRoutes } from "./presentation/table-routes.js";
 
 const SESSION_IDLE_MS = 30 * 60 * 1000;
@@ -39,6 +43,8 @@ type CaptureDependencies = {
   photoStorage: PhotoStorage;
   outboxDispatcher?: CaptureOutboxDispatcher;
   modelStorage?: ModelArtifactStorage;
+  modelPublicationRepository?: ModelPublicationRepository;
+  publicMenuCache?: PublicMenuCache;
 };
 
 export function createApp(
@@ -81,13 +87,22 @@ export function createApp(
     await next();
   };
 
-  const dishes = dishRepository ? new DishUseCases(dishRepository) : null;
+  const publicMenuCache = captureDependencies?.publicMenuCache ?? new PublicMenuCache();
+  const dishes = dishRepository ? new DishUseCases(dishRepository, publicMenuCache) : null;
   const captures = captureDependencies
     ? new CaptureUseCases(
         captureDependencies.captureRepository,
         captureDependencies.photoStorage,
         captureDependencies.outboxDispatcher,
         captureDependencies.modelStorage,
+      )
+    : null;
+  const modelPublication = captureDependencies?.modelPublicationRepository
+    ? new ModelPublicationUseCases(
+        captureDependencies.modelPublicationRepository,
+        captureDependencies.modelStorage,
+        publicMenuCache,
+        captureDependencies.outboxDispatcher,
       )
     : null;
 
@@ -113,13 +128,21 @@ export function createApp(
     tableRepository,
     dependencies.publicAppOrigin,
     requireSession,
+    {
+      menuCache: publicMenuCache,
+      ...(captureDependencies?.modelStorage
+        ? { modelStorage: captureDependencies.modelStorage }
+        : {}),
+    },
   );
   const dishRoutes = createDishRoutes(dishes, requireSession);
   const captureRoutes = createCaptureRoutes(captures, requireSession);
+  const modelRoutes = createModelRoutes(modelPublication, requireSession);
 
   const adminRoutes = app
     .route("/", authRoutes)
     .route("/", tableRoutes)
+    .route("/", modelRoutes)
     .route("/", captureRoutes)
     .route("/", dishRoutes);
 

@@ -4,6 +4,8 @@ export type Dish = DishInput & {
   id: string;
   restaurantId: string;
   active: boolean;
+  publishedModelArtifactId: string | null;
+  publishedModelVersion: number | null;
   createdAt: Date;
   updatedAt: Date;
 };

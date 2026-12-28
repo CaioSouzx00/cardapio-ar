@@ -14,6 +14,8 @@ export function toDishDto(dish: Dish) {
     category: dish.category,
     coverImageUrl: dish.coverImageUrl,
     active: dish.active,
+    publishedModelArtifactId: dish.publishedModelArtifactId,
+    publishedModelVersion: dish.publishedModelVersion,
     createdAt: dish.createdAt.toISOString(),
     updatedAt: dish.updatedAt.toISOString(),
   };

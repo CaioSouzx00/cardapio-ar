@@ -16,14 +16,16 @@ import {
   type CaptureStatus,
   type CAPTURE_PROTOCOL_VERSION,
   type MODEL_ARTIFACT_FORMAT,
+  type ModelRejectionNextAction,
   type ModelValidationStatus,
 } from "@cardapio/contracts";
-import type {
-  CaptureModelArtifact,
-  CaptureOutboxEvent,
-  CaptureProcessingJob,
-  DishCapture,
-  DishCapturePhoto,
+import {
+  resolveModelReviewStatus,
+  type CaptureModelArtifact,
+  type CaptureOutboxEvent,
+  type CaptureProcessingJob,
+  type DishCapture,
+  type DishCapturePhoto,
 } from "../domain/capture.js";
 
 export type CaptureRow = {
@@ -111,6 +113,12 @@ export type ModelArtifactRow = {
   eligible_for_publish: boolean;
   published_at: Date | null;
   created_at: Date;
+  stored_review_status?: "approved" | "rejected" | null;
+  is_currently_published?: boolean;
+  reviewed_at?: Date | null;
+  reviewed_by_email?: string | null;
+  rejection_reason?: string | null;
+  requested_next_action?: ModelRejectionNextAction | null;
 };
 
 export type OutboxRow = {
@@ -132,8 +140,32 @@ export const PHOTO_COLUMNS =
 export const JOB_COLUMNS =
   "id, restaurant_id, dish_id, capture_id, status, current_stage, progress_percent, progress_updated_at, attempt_count, max_attempts, worker_id, queued_at, started_at, last_heartbeat_at, finished_at, duration_ms, failure_code, failure_reason, created_at, updated_at";
 
-export const MODEL_ARTIFACT_COLUMNS =
-  "id, restaurant_id, dish_id, capture_id, job_id, artifact_version, format, storage_key, sha256_hex, byte_size, triangle_count, vertex_count, texture_count, pipeline_version, engine, engine_version, tool_versions, pipeline_config, dimensions, compression, quality_metrics, validation_status, validation_report, eligible_for_publish, published_at, created_at";
+export const MODEL_ARTIFACT_ENRICHED_COLUMNS = `
+  a.id, a.restaurant_id, a.dish_id, a.capture_id, a.job_id, a.artifact_version, a.format,
+  a.storage_key, a.sha256_hex, a.byte_size, a.triangle_count, a.vertex_count, a.texture_count,
+  a.pipeline_version, a.engine, a.engine_version, a.tool_versions, a.pipeline_config,
+  a.dimensions, a.compression, a.quality_metrics, a.validation_status, a.validation_report,
+  a.eligible_for_publish, a.published_at, a.created_at,
+  cmr.review_status AS stored_review_status,
+  (d.published_model_artifact_id = a.id) AS is_currently_published,
+  cmr.reviewed_at,
+  u.email AS reviewed_by_email,
+  cmr.rejection_reason,
+  cmr.requested_next_action
+`;
+
+export const MODEL_ARTIFACT_ENRICHED_JOIN = `
+  FROM capture_model_artifacts a
+  JOIN dishes d
+    ON d.restaurant_id = a.restaurant_id
+   AND d.id = a.dish_id
+  LEFT JOIN capture_model_reviews cmr
+    ON cmr.restaurant_id = a.restaurant_id
+   AND cmr.dish_id = a.dish_id
+   AND cmr.artifact_id = a.id
+  LEFT JOIN admin_users u
+    ON u.id = cmr.reviewed_by_user_id
+`;
 
 export const OUTBOX_COLUMNS =
   "id, restaurant_id, aggregate_id, event_type, payload, attempts, max_attempts";
@@ -164,6 +196,7 @@ export function mapPhotoRow(row: PhotoRow): DishCapturePhoto {
 }
 
 export function mapModelArtifactRow(row: ModelArtifactRow): CaptureModelArtifact {
+  const storedReviewStatus = row.stored_review_status ?? null;
   return {
     id: row.id,
     restaurantId: row.restaurant_id,
@@ -190,6 +223,16 @@ export function mapModelArtifactRow(row: ModelArtifactRow): CaptureModelArtifact
     validationReport: modelValidationReportSchema.parse(row.validation_report),
     eligibleForPublish: row.eligible_for_publish,
     publishedAt: row.published_at,
+    reviewStatus: resolveModelReviewStatus({
+      eligibleForPublish: row.eligible_for_publish,
+      validationStatus: row.validation_status,
+      storedReviewStatus,
+    }),
+    isCurrentlyPublished: Boolean(row.is_currently_published),
+    reviewedAt: row.reviewed_at ?? null,
+    reviewedByEmail: row.reviewed_by_email ?? null,
+    rejectionReason: row.rejection_reason ?? null,
+    requestedNextAction: row.requested_next_action ?? null,
     createdAt: row.created_at,
   };
 }

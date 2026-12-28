@@ -1,23 +1,20 @@
-import React, { Suspense } from "react";
+import React from "react";
 import {
   dishCategories,
   type DishCategory,
   type DishDto,
   type DishInput,
+  type DishModelOverviewDto,
   type DishProcessingStatusDto,
+  type ModelRejectionNextAction,
   type TableDto,
 } from "@cardapio/contracts";
 import {
   formatProcessingDuration,
   formatProcessingTimestamp,
 } from "../capture/components/CaptureJobStatusCard";
+import { ModelReviewPanel } from "./ModelReviewPanel";
 import { TableAdminSection } from "./TableAdminSection";
-
-const ModelPreviewViewer = React.lazy(() =>
-  import("../capture/components/ModelPreviewViewer").then((module) => ({
-    default: module.ModelPreviewViewer,
-  })),
-);
 
 const categoryNames: Record<DishCategory, string> = {
   entrada: "Entrada",
@@ -36,6 +33,9 @@ type DishAdminViewProps = {
   dishes: DishDto[];
   tables: TableDto[];
   processingStatuses?: Readonly<Record<string, DishProcessingStatusDto>>;
+  modelOverviews?: Readonly<Record<string, DishModelOverviewDto>>;
+  loadingReviewDishId?: string | null;
+  modelActionBusyDishId?: string | null;
   reprocessingDishId?: string | null;
   reviewingDishId?: string | null;
   tableName: string;
@@ -55,6 +55,14 @@ type DishAdminViewProps = {
   onOpenCapture: (id: string) => void;
   onReprocessDish?: (dishId: string, captureId: string) => void;
   onReviewModel?: (dishId: string | null) => void;
+  onPublishModel?: (dishId: string, artifactId: string) => void;
+  onUnpublishModel?: (dishId: string) => void;
+  onRejectModel?: (
+    dishId: string,
+    artifactId: string,
+    reason: string,
+    nextAction: ModelRejectionNextAction,
+  ) => void;
   onLogout: () => void;
 };
 
@@ -63,6 +71,9 @@ export function DishAdminView({
   dishes,
   tables,
   processingStatuses = {},
+  modelOverviews = {},
+  loadingReviewDishId = null,
+  modelActionBusyDishId = null,
   reprocessingDishId = null,
   reviewingDishId = null,
   tableName,
@@ -82,6 +93,9 @@ export function DishAdminView({
   onOpenCapture,
   onReprocessDish,
   onReviewModel,
+  onPublishModel,
+  onUnpublishModel,
+  onRejectModel,
   onLogout,
 }: DishAdminViewProps) {
   return (
@@ -184,6 +198,10 @@ export function DishAdminView({
                 const isActiveJob =
                   job !== null && (job.status === "queued" || job.status === "processing");
                 const isReviewOpen = reviewingDishId === dish.id;
+                const canReviewModel =
+                  Boolean(job?.modelArtifact) ||
+                  dish.publishedModelArtifactId !== null ||
+                  Boolean(modelOverviews[dish.id]?.artifacts.length);
                 const durationLabel = job ? formatProcessingDuration(job.durationMs) : null;
                 const startedAtLabel = job ? formatProcessingTimestamp(job.startedAt) : null;
                 const finishedAtLabel = job ? formatProcessingTimestamp(job.finishedAt) : null;
@@ -196,6 +214,17 @@ export function DishAdminView({
                       <span>
                         {categoryNames[dish.category]} · {money(dish.priceCents)}
                         {!dish.active && " · Desativado"}
+                      </span>
+                      <span
+                        className={
+                          dish.publishedModelArtifactId
+                            ? "dish-3d-badge published"
+                            : "dish-3d-badge fallback"
+                        }
+                      >
+                        {dish.publishedModelArtifactId
+                          ? `3D publicado (v${dish.publishedModelVersion ?? "?"})`
+                          : "Somente 2D no cardápio"}
                       </span>
                       <small>{dish.description}</small>
                     </div>
@@ -262,7 +291,7 @@ export function DishAdminView({
                         )}
 
                         <div className="job-status-actions">
-                          {job.status === "succeeded" && job.modelArtifact && onReviewModel && (
+                          {canReviewModel && onReviewModel && (
                             <button
                               type="button"
                               onClick={() => onReviewModel(isReviewOpen ? null : dish.id)}
@@ -300,31 +329,37 @@ export function DishAdminView({
                             </button>
                           )}
                         </div>
-
-                        {isReviewOpen && job.modelArtifact && (
-                          <div className="model-artifact-summary">
-                            <div className="model-artifact-metrics">
-                              <span>
-                                Polígonos: {job.modelArtifact.triangleCount.toLocaleString("pt-BR")}
-                              </span>
-                              <span>Versão: v{job.modelArtifact.artifactVersion}</span>
-                              <span>
-                                {job.modelArtifact.eligibleForPublish
-                                  ? "Elegível para publicação"
-                                  : "Não elegível"}
-                              </span>
-                            </div>
-                            <Suspense
-                              fallback={<p className="job-status-meta">Carregando viewer 3D…</p>}
-                            >
-                              <ModelPreviewViewer
-                                downloadUrl={job.modelArtifact.downloadUrl}
-                                dishLabel={`Modelo 3D de ${dish.name}`}
-                              />
-                            </Suspense>
-                          </div>
-                        )}
                       </div>
+                    )}
+
+                    {!job && canReviewModel && onReviewModel && (
+                      <div className="dish-actions">
+                        <button
+                          type="button"
+                          onClick={() => onReviewModel(isReviewOpen ? null : dish.id)}
+                        >
+                          {isReviewOpen ? "Fechar revisão 3D" : "Revisar modelo 3D"}
+                        </button>
+                      </div>
+                    )}
+
+                    {isReviewOpen && (
+                      <ModelReviewPanel
+                        dishId={dish.id}
+                        dishName={dish.name}
+                        overview={modelOverviews[dish.id] ?? null}
+                        loading={loadingReviewDishId === dish.id}
+                        busy={modelActionBusyDishId === dish.id}
+                        fallbackArtifact={job?.modelArtifact ?? null}
+                        onPublish={(targetDishId, artifactId) =>
+                          onPublishModel?.(targetDishId, artifactId)
+                        }
+                        onUnpublish={(targetDishId) => onUnpublishModel?.(targetDishId)}
+                        onReject={(targetDishId, artifactId, reason, nextAction) =>
+                          onRejectModel?.(targetDishId, artifactId, reason, nextAction)
+                        }
+                        onOpenCapture={onOpenCapture}
+                      />
                     )}
 
                     <div className="dish-actions">

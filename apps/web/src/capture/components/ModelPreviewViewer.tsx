@@ -7,6 +7,16 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 type ModelPreviewViewerProps = {
   downloadUrl: string;
   dishLabel?: string;
+  credentials?: RequestCredentials;
+  fallback2dUrl?: string | null;
+  fallback2dAlt?: string;
+};
+
+type ViewerCameraController = {
+  rotateAzimuth: (deltaRadians: number) => void;
+  zoomBy: (scaleFactor: number) => void;
+  resetView: () => void;
+  setAutoRotate: (enabled: boolean) => void;
 };
 
 function disposeObjectTree(root: THREE.Object3D): void {
@@ -29,10 +39,21 @@ function disposeObjectTree(root: THREE.Object3D): void {
 export function ModelPreviewViewer({
   downloadUrl,
   dishLabel = "Modelo 3D do prato",
+  credentials = "same-origin",
+  fallback2dUrl = null,
+  fallback2dAlt = "",
 }: ModelPreviewViewerProps) {
   const containerRef = React.useRef<HTMLDivElement | null>(null);
+  const controllerRef = React.useRef<ViewerCameraController | null>(null);
+  const autoRotateRef = React.useRef(false);
   const [status, setStatus] = React.useState<"loading" | "ready" | "error">("loading");
   const [errorMessage, setErrorMessage] = React.useState("");
+  const [autoRotate, setAutoRotate] = React.useState(false);
+
+  React.useEffect(() => {
+    autoRotateRef.current = autoRotate;
+    controllerRef.current?.setAutoRotate(autoRotate);
+  }, [autoRotate]);
 
   React.useEffect(() => {
     const container = containerRef.current;
@@ -44,15 +65,17 @@ export function ModelPreviewViewer({
     let renderer: THREE.WebGLRenderer | null = null;
     let controls: OrbitControls | null = null;
     let loadedRoot: THREE.Object3D | null = null;
+    let resizeObserver: ResizeObserver | null = null;
 
     async function mountScene() {
       if (!container) return;
       try {
         setStatus("loading");
         setErrorMessage("");
+        controllerRef.current = null;
 
         const response = await fetch(downloadUrl, {
-          credentials: "same-origin",
+          credentials,
           signal: abortController.signal,
         });
         if (!response.ok) {
@@ -65,7 +88,7 @@ export function ModelPreviewViewer({
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
         renderer.outputColorSpace = THREE.SRGBColorSpace;
         const width = container.clientWidth || 320;
-        const height = 260;
+        const height = 280;
         renderer.setSize(width, height);
         container.innerHTML = "";
         container.appendChild(renderer.domElement);
@@ -77,9 +100,12 @@ export function ModelPreviewViewer({
         keyLight.position.set(1.5, 2.5, 1.5);
         scene.add(keyLight);
 
-        const camera = new THREE.PerspectiveCamera(40, width / height, 0.01, 20);
+        const camera = new THREE.PerspectiveCamera(40, width / height, 0.01, 40);
         controls = new OrbitControls(camera, renderer.domElement);
         controls.enableDamping = true;
+        controls.enableRotate = true;
+        controls.enableZoom = true;
+        controls.autoRotateSpeed = 2.0;
         controls.target.set(0, 0.05, 0);
 
         const loader = new GLTFLoader();
@@ -104,19 +130,68 @@ export function ModelPreviewViewer({
         const center = box.getCenter(new THREE.Vector3());
         const size = box.getSize(new THREE.Vector3());
         const maxDim = Math.max(size.x, size.y, size.z, 0.1);
-        controls.target.copy(center);
-        camera.position.set(
+        const defaultPosition = new THREE.Vector3(
           center.x + maxDim * 1.4,
           center.y + maxDim * 1.1,
           center.z + maxDim * 1.4,
         );
+        const minDistance = Math.max(0.05, maxDim * 0.5);
+        const maxDistance = Math.max(1.5, maxDim * 6);
+
+        controls.minDistance = minDistance;
+        controls.maxDistance = maxDistance;
+        controls.target.copy(center);
+        camera.position.copy(defaultPosition);
         camera.lookAt(center);
         controls.update();
 
+        const activeControls = controls;
+        const activeRenderer = renderer;
+
+        controllerRef.current = {
+          rotateAzimuth(deltaRadians: number) {
+            const offset = camera.position.clone().sub(activeControls.target);
+            offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), deltaRadians);
+            camera.position.copy(activeControls.target).add(offset);
+            camera.lookAt(activeControls.target);
+            activeControls.update();
+          },
+          zoomBy(scaleFactor: number) {
+            const offset = camera.position.clone().sub(activeControls.target);
+            const currentDistance = Math.max(offset.length(), 0.001);
+            const nextDistance = Math.min(
+              maxDistance,
+              Math.max(minDistance, currentDistance * scaleFactor),
+            );
+            offset.setLength(nextDistance);
+            camera.position.copy(activeControls.target).add(offset);
+            activeControls.update();
+          },
+          resetView() {
+            activeControls.target.copy(center);
+            camera.position.copy(defaultPosition);
+            camera.lookAt(center);
+            activeControls.update();
+          },
+          setAutoRotate(enabled: boolean) {
+            activeControls.autoRotate = enabled;
+          },
+        };
+        controllerRef.current.setAutoRotate(autoRotateRef.current);
+
+        if (typeof ResizeObserver !== "undefined") {
+          resizeObserver = new ResizeObserver((entries) => {
+            const nextWidth = entries[0]?.contentRect.width;
+            if (!nextWidth || nextWidth <= 0 || disposed) return;
+            camera.aspect = nextWidth / height;
+            camera.updateProjectionMatrix();
+            activeRenderer.setSize(nextWidth, height);
+          });
+          resizeObserver.observe(container);
+        }
+
         setStatus("ready");
 
-        const activeRenderer = renderer;
-        const activeControls = controls;
         const renderLoop = () => {
           if (disposed) return;
           activeControls.update();
@@ -140,23 +215,95 @@ export function ModelPreviewViewer({
     return () => {
       disposed = true;
       abortController.abort();
+      controllerRef.current = null;
+      resizeObserver?.disconnect();
       if (frameId) window.cancelAnimationFrame(frameId);
       controls?.dispose();
       if (loadedRoot) disposeObjectTree(loadedRoot);
       renderer?.dispose();
       if (container) container.innerHTML = "";
     };
-  }, [downloadUrl]);
+  }, [downloadUrl, credentials]);
 
   return (
     <div className="model-viewer-panel" role="region" aria-label={dishLabel}>
       {status === "loading" && <p className="job-status-meta">Carregando prévia 3D…</p>}
       {status === "error" && (
-        <p className="job-status-error" role="alert">
-          {errorMessage}
-        </p>
+        <div className="model-viewer-error">
+          <p className="job-status-error" role="alert">
+            {errorMessage}
+          </p>
+          {fallback2dUrl && (
+            <img
+              className="model-viewer-fallback-img"
+              src={fallback2dUrl}
+              alt={fallback2dAlt || dishLabel}
+            />
+          )}
+        </div>
       )}
       <div ref={containerRef} className="model-viewer-canvas" />
+      <div
+        className="model-viewer-controls"
+        role="toolbar"
+        aria-label="Controles de rotação e zoom"
+      >
+        <button
+          type="button"
+          className="secondary"
+          disabled={status !== "ready"}
+          onClick={() => controllerRef.current?.rotateAzimuth(-Math.PI / 8)}
+        >
+          Girar esquerda
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          disabled={status !== "ready"}
+          onClick={() => controllerRef.current?.rotateAzimuth(Math.PI / 8)}
+        >
+          Girar direita
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          disabled={status !== "ready"}
+          onClick={() => controllerRef.current?.zoomBy(0.8)}
+        >
+          Aproximar (+)
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          disabled={status !== "ready"}
+          onClick={() => controllerRef.current?.zoomBy(1.25)}
+        >
+          Afastar (-)
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          aria-pressed={autoRotate}
+          disabled={status !== "ready"}
+          onClick={() => setAutoRotate((prev) => !prev)}
+        >
+          {autoRotate ? "Pausar giro" : "Girar automático"}
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          disabled={status !== "ready"}
+          onClick={() => {
+            setAutoRotate(false);
+            controllerRef.current?.resetView();
+          }}
+        >
+          Resetar vista
+        </button>
+      </div>
+      <p className="model-viewer-hint">
+        Arraste para girar o prato · Role ou use os botões para zoom.
+      </p>
     </div>
   );
 }

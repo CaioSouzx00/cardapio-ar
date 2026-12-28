@@ -1,5 +1,11 @@
-import React from "react";
+import React, { Suspense } from "react";
 import type { DishCategory, PublicDishDto } from "@cardapio/contracts";
+
+const ModelPreviewViewer = React.lazy(() =>
+  import("../capture/components/ModelPreviewViewer").then((module) => ({
+    default: module.ModelPreviewViewer,
+  })),
+);
 
 const categoryNames: Record<DishCategory, string> = {
   entrada: "Entrada",
@@ -44,6 +50,7 @@ export function PublicMenuView({ token }: { token: string }) {
     dishes: PublicDishDto[];
   } | null>(null);
   const [failed, setFailed] = React.useState(false);
+  const [open3dDishId, setOpen3dDishId] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     const controller = new AbortController();
@@ -118,18 +125,48 @@ export function PublicMenuView({ token }: { token: string }) {
               <h2>{categoryNames[category]}</h2>
               {data.dishes
                 .filter((d) => d.category === category)
-                .map((d, index) => (
-                  <article className="menu-item" key={d.id}>
-                    {d.coverImageUrl && (
-                      <DishCover src={d.coverImageUrl} name={d.name} eager={index === 0} />
-                    )}
-                    <div>
-                      <h3>{d.name}</h3>
-                      {d.description && <p>{d.description}</p>}
-                      <strong>{money(d.priceCents)}</strong>
-                    </div>
-                  </article>
-                ))}
+                .map((d, index) => {
+                  const is3dOpen = open3dDishId === d.id && d.publishedModel !== null;
+                  return (
+                    <article className="menu-item" key={d.id}>
+                      {d.coverImageUrl && (
+                        <DishCover src={d.coverImageUrl} name={d.name} eager={index === 0} />
+                      )}
+                      <div>
+                        <h3>{d.name}</h3>
+                        {d.description && <p>{d.description}</p>}
+                        <strong>{money(d.priceCents)}</strong>
+                        {d.publishedModel && (
+                          <div className="menu-item-3d-actions">
+                            <button
+                              type="button"
+                              className="secondary"
+                              aria-expanded={is3dOpen}
+                              onClick={() => setOpen3dDishId(is3dOpen ? null : d.id)}
+                            >
+                              {is3dOpen ? "Fechar visualização 3D" : "Ver em 3D"}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                      {is3dOpen && d.publishedModel && (
+                        <div className="menu-item-3d-panel">
+                          <Suspense
+                            fallback={<p className="job-status-meta">Carregando modelo 3D…</p>}
+                          >
+                            <ModelPreviewViewer
+                              downloadUrl={d.publishedModel.url}
+                              dishLabel={`Visualização 3D de ${d.name}`}
+                              credentials="omit"
+                              fallback2dUrl={d.coverImageUrl}
+                              fallback2dAlt={d.name}
+                            />
+                          </Suspense>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
             </section>
           ))}
         </>

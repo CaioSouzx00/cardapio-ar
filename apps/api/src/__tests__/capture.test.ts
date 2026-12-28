@@ -483,6 +483,12 @@ describe("capture API endpoints, authorization, and authoritative submission gat
       },
       eligibleForPublish: false,
       publishedAt: null,
+      reviewStatus: "not_eligible",
+      isCurrentlyPublished: false,
+      reviewedAt: null,
+      reviewedByEmail: null,
+      rejectionReason: null,
+      requestedNextAction: null,
       createdAt: new Date(),
     };
     captureRepository.artifacts.set(draft.id, [baseArtifact]);
@@ -504,6 +510,7 @@ describe("capture API endpoints, authorization, and authoritative submission gat
         storageKey: passedKey,
         validationStatus: "passed",
         eligibleForPublish: true,
+        reviewStatus: "pending_review",
       },
     ]);
 

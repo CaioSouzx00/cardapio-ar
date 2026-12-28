@@ -24,7 +24,8 @@ import type {
 import {
   CAPTURE_COLUMNS,
   JOB_COLUMNS,
-  MODEL_ARTIFACT_COLUMNS,
+  MODEL_ARTIFACT_ENRICHED_COLUMNS,
+  MODEL_ARTIFACT_ENRICHED_JOIN,
   OUTBOX_COLUMNS,
   PHOTO_COLUMNS,
   mapCaptureRow,
@@ -90,7 +91,11 @@ export class PostgresCaptureRepository implements CaptureRepository {
     captureId: string,
   ): Promise<CaptureModelArtifact | null> {
     const result = await client.query<ModelArtifactRow>(
-      `SELECT ${MODEL_ARTIFACT_COLUMNS} FROM capture_model_artifacts WHERE restaurant_id = $1 AND capture_id = $2 ORDER BY artifact_version DESC LIMIT 1`,
+      `SELECT ${MODEL_ARTIFACT_ENRICHED_COLUMNS}
+       ${MODEL_ARTIFACT_ENRICHED_JOIN}
+       WHERE a.restaurant_id = $1 AND a.capture_id = $2
+       ORDER BY a.artifact_version DESC
+       LIMIT 1`,
       [restaurantId, captureId],
     );
     return result.rows[0] ? mapModelArtifactRow(result.rows[0]) : null;
@@ -198,7 +203,10 @@ export class PostgresCaptureRepository implements CaptureRepository {
         [restaurantId, dishId],
       ),
       this.pool.query<ModelArtifactRow>(
-        `SELECT DISTINCT ON (capture_id) ${MODEL_ARTIFACT_COLUMNS} FROM capture_model_artifacts WHERE restaurant_id = $1 AND dish_id = $2 ORDER BY capture_id, artifact_version DESC`,
+        `SELECT DISTINCT ON (a.capture_id) ${MODEL_ARTIFACT_ENRICHED_COLUMNS}
+         ${MODEL_ARTIFACT_ENRICHED_JOIN}
+         WHERE a.restaurant_id = $1 AND a.dish_id = $2
+         ORDER BY a.capture_id, a.artifact_version DESC`,
         [restaurantId, dishId],
       ),
     ]);
@@ -269,10 +277,10 @@ export class PostgresCaptureRepository implements CaptureRepository {
           [restaurantId, captureIds],
         ),
         this.pool.query<ModelArtifactRow>(
-          `SELECT DISTINCT ON (capture_id) ${MODEL_ARTIFACT_COLUMNS}
-           FROM capture_model_artifacts
-           WHERE restaurant_id = $1 AND capture_id = ANY($2::uuid[])
-           ORDER BY capture_id, artifact_version DESC`,
+          `SELECT DISTINCT ON (a.capture_id) ${MODEL_ARTIFACT_ENRICHED_COLUMNS}
+           ${MODEL_ARTIFACT_ENRICHED_JOIN}
+           WHERE a.restaurant_id = $1 AND a.capture_id = ANY($2::uuid[])
+           ORDER BY a.capture_id, a.artifact_version DESC`,
           [restaurantId, captureIds],
         ),
       ]);
@@ -398,7 +406,11 @@ export class PostgresCaptureRepository implements CaptureRepository {
     captureId: string,
   ): Promise<CaptureModelArtifact | null> {
     const result = await this.pool.query<ModelArtifactRow>(
-      `SELECT ${MODEL_ARTIFACT_COLUMNS} FROM capture_model_artifacts WHERE restaurant_id = $1 AND dish_id = $2 AND capture_id = $3 ORDER BY artifact_version DESC LIMIT 1`,
+      `SELECT ${MODEL_ARTIFACT_ENRICHED_COLUMNS}
+       ${MODEL_ARTIFACT_ENRICHED_JOIN}
+       WHERE a.restaurant_id = $1 AND a.dish_id = $2 AND a.capture_id = $3
+       ORDER BY a.artifact_version DESC
+       LIMIT 1`,
       [restaurantId, dishId, captureId],
     );
     return result.rows[0] ? mapModelArtifactRow(result.rows[0]) : null;

@@ -6,14 +6,20 @@ import {
   loginRequestSchema,
   type DishDto,
   type DishInput,
+  type DishModelOverviewDto,
   type DishProcessingStatusDto,
+  type ModelRejectionNextAction,
   type TableDto,
 } from "@cardapio/contracts";
 import { useModeratePolling } from "../capture/hooks/useModeratePolling";
 import {
   CaptureApiError,
+  getDishModels,
   listDishProcessingStatuses,
+  publishDishModel,
+  rejectDishModel,
   reprocessCapture,
+  unpublishDishModel,
 } from "../capture/services/capture-client";
 import { DishAdminView } from "./DishAdminView";
 import { LoginView } from "./LoginView";
@@ -51,6 +57,11 @@ export function AdminApp() {
   const [processingStatuses, setProcessingStatuses] = React.useState<
     Record<string, DishProcessingStatusDto>
   >({});
+  const [modelOverviews, setModelOverviews] = React.useState<Record<string, DishModelOverviewDto>>(
+    {},
+  );
+  const [loadingReviewDishId, setLoadingReviewDishId] = React.useState<string | null>(null);
+  const [modelActionBusyDishId, setModelActionBusyDishId] = React.useState<string | null>(null);
   const [reprocessingDishId, setReprocessingDishId] = React.useState<string | null>(null);
   const [reviewingDishId, setReviewingDishId] = React.useState<string | null>(null);
   const [tableName, setTableName] = React.useState("");
@@ -248,6 +259,89 @@ export function AdminApp() {
     else setError("Não foi possível renovar o QR.");
   }
 
+  const loadDishModelOverview = React.useCallback(async (dishId: string) => {
+    setLoadingReviewDishId(dishId);
+    try {
+      const overview = await getDishModels(dishId);
+      setModelOverviews((prev) => ({ ...prev, [dishId]: overview }));
+    } catch (cause) {
+      setError(
+        cause instanceof CaptureApiError
+          ? cause.message
+          : "Não foi possível carregar as versões do modelo 3D.",
+      );
+    } finally {
+      setLoadingReviewDishId((current) => (current === dishId ? null : current));
+    }
+  }, []);
+
+  async function handleReviewModel(dishId: string | null) {
+    setReviewingDishId(dishId);
+    if (dishId) {
+      await loadDishModelOverview(dishId);
+    }
+  }
+
+  async function handlePublishModel(dishId: string, artifactId: string) {
+    if (modelActionBusyDishId === dishId) return;
+    setError("");
+    setModelActionBusyDishId(dishId);
+    try {
+      const overview = await publishDishModel(dishId, artifactId);
+      setModelOverviews((prev) => ({ ...prev, [dishId]: overview }));
+      await Promise.all([loadDishes(), loadProcessingStatuses()]);
+    } catch (cause) {
+      setError(
+        cause instanceof CaptureApiError ? cause.message : "Não foi possível publicar o modelo 3D.",
+      );
+    } finally {
+      setModelActionBusyDishId(null);
+    }
+  }
+
+  async function handleUnpublishModel(dishId: string) {
+    if (modelActionBusyDishId === dishId) return;
+    setError("");
+    setModelActionBusyDishId(dishId);
+    try {
+      const overview = await unpublishDishModel(dishId);
+      setModelOverviews((prev) => ({ ...prev, [dishId]: overview }));
+      await Promise.all([loadDishes(), loadProcessingStatuses()]);
+    } catch (cause) {
+      setError(
+        cause instanceof CaptureApiError
+          ? cause.message
+          : "Não foi possível despublicar o modelo 3D.",
+      );
+    } finally {
+      setModelActionBusyDishId(null);
+    }
+  }
+
+  async function handleRejectModel(
+    dishId: string,
+    artifactId: string,
+    reason: string,
+    nextAction: ModelRejectionNextAction,
+  ) {
+    if (modelActionBusyDishId === dishId) return;
+    setError("");
+    setModelActionBusyDishId(dishId);
+    try {
+      const overview = await rejectDishModel(dishId, artifactId, { reason, nextAction });
+      setModelOverviews((prev) => ({ ...prev, [dishId]: overview }));
+      await Promise.all([loadDishes(), loadProcessingStatuses()]);
+    } catch (cause) {
+      setError(
+        cause instanceof CaptureApiError
+          ? cause.message
+          : "Não foi possível registrar a rejeição do modelo.",
+      );
+    } finally {
+      setModelActionBusyDishId(null);
+    }
+  }
+
   async function handleReprocessDish(dishId: string, captureId: string) {
     if (reprocessingDishId === dishId) return;
     setError("");
@@ -357,6 +451,9 @@ export function AdminApp() {
       dishes={dishes}
       tables={tables}
       processingStatuses={processingStatuses}
+      modelOverviews={modelOverviews}
+      loadingReviewDishId={loadingReviewDishId}
+      modelActionBusyDishId={modelActionBusyDishId}
       reprocessingDishId={reprocessingDishId}
       reviewingDishId={reviewingDishId}
       tableName={tableName}
@@ -391,7 +488,12 @@ export function AdminApp() {
         window.history.pushState(null, "", `/admin/dishes/${dishId}/capture`);
       }}
       onReprocessDish={(dishId, captureId) => void handleReprocessDish(dishId, captureId)}
-      onReviewModel={setReviewingDishId}
+      onReviewModel={(dishId) => void handleReviewModel(dishId)}
+      onPublishModel={(dishId, artifactId) => void handlePublishModel(dishId, artifactId)}
+      onUnpublishModel={(dishId) => void handleUnpublishModel(dishId)}
+      onRejectModel={(dishId, artifactId, reason, nextAction) =>
+        void handleRejectModel(dishId, artifactId, reason, nextAction)
+      }
       onLogout={() => void logout()}
     />
   );

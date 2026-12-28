@@ -14,6 +14,8 @@ import type {
   ModelCompressionInfo,
   ModelDimensions,
   ModelQualityMetrics,
+  ModelRejectionNextAction,
+  ModelReviewStatus,
   ModelValidationReport,
   ModelValidationStatus,
   PipelineConfigSnapshot,
@@ -68,8 +70,25 @@ export type CaptureModelArtifact = {
   validationReport: ModelValidationReport;
   eligibleForPublish: boolean;
   publishedAt: Date | null;
+  reviewStatus: ModelReviewStatus;
+  isCurrentlyPublished: boolean;
+  reviewedAt: Date | null;
+  reviewedByEmail: string | null;
+  rejectionReason: string | null;
+  requestedNextAction: ModelRejectionNextAction | null;
   createdAt: Date;
 };
+
+export function resolveModelReviewStatus(input: {
+  eligibleForPublish: boolean;
+  validationStatus: ModelValidationStatus;
+  storedReviewStatus: "approved" | "rejected" | null;
+}): ModelReviewStatus {
+  if (!input.eligibleForPublish || input.validationStatus !== "passed") {
+    return "not_eligible";
+  }
+  return input.storedReviewStatus ?? "pending_review";
+}
 
 export type CaptureProcessingJob = {
   id: string;

@@ -2,11 +2,14 @@ import { hc } from "hono/client";
 import type { ApiType } from "@cardapio/api/client";
 import {
   capturePhotoMetadataSchema,
+  rejectModelRequestSchema,
   type CapturePhotoMetadataInput,
   type CaptureProcessingJobDto,
   type CaptureSessionDto,
   type CaptureValidationResult,
+  type DishModelOverviewDto,
   type DishProcessingStatusDto,
+  type RejectModelRequest,
 } from "@cardapio/contracts";
 
 const rpc = hc<ApiType>("/api", {
@@ -39,6 +42,9 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_image: "Arquivo de imagem inválido ou corrompido.",
   photo_too_large: "A foto excede o limite de 15 MB.",
   slot_limit_exceeded: "Limite máximo de fotos por captura atingido.",
+  dish_or_model_not_found: "Prato ou modelo 3D não encontrados.",
+  model_not_validated:
+    "Publicação bloqueada: apenas modelos GLB aprovados na validação técnica podem ser publicados.",
 };
 
 async function requestCaptureJson<T>(request: Promise<Response>): Promise<T> {
@@ -148,6 +154,62 @@ export function reprocessCapture(dishId: string, captureId: string): Promise<Cap
     rpc.admin.dishes[":id"].captures[":captureId"].reprocess.$post({
       param: { id: dishId, captureId },
     }),
+  );
+}
+
+export function getDishModels(dishId: string): Promise<DishModelOverviewDto> {
+  return requestCaptureJson(
+    rpc.admin.dishes[":id"].models.$get({
+      param: { id: dishId },
+    }),
+  );
+}
+
+export function publishDishModel(
+  dishId: string,
+  artifactId: string,
+): Promise<DishModelOverviewDto> {
+  return requestCaptureJson(
+    rpc.admin.dishes[":id"].models[":artifactId"].publish.$post({
+      param: { id: dishId, artifactId },
+    }),
+  );
+}
+
+export function unpublishDishModel(dishId: string): Promise<DishModelOverviewDto> {
+  return requestCaptureJson(
+    rpc.admin.dishes[":id"].models.unpublish.$post({
+      param: { id: dishId },
+    }),
+  );
+}
+
+export function rejectDishModel(
+  dishId: string,
+  artifactId: string,
+  input: RejectModelRequest,
+): Promise<DishModelOverviewDto> {
+  const parsed = rejectModelRequestSchema.safeParse(input);
+  if (!parsed.success) {
+    return Promise.reject(
+      new CaptureApiError(
+        "invalid_request",
+        "Informe o motivo da rejeição (mínimo de 3 caracteres).",
+      ),
+    );
+  }
+  return requestCaptureJson(
+    rpc.admin.dishes[":id"].models[":artifactId"].reject.$post(
+      {
+        param: { id: dishId, artifactId },
+      },
+      {
+        init: {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(parsed.data),
+        },
+      },
+    ),
   );
 }
 

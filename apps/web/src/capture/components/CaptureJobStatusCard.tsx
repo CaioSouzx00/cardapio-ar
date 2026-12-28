@@ -147,10 +147,22 @@ export function CaptureJobStatusCard({
               {artifact.dimensions.heightMeters.toFixed(2)}×
               {artifact.dimensions.depthMeters.toFixed(2)} m
             </span>
+            <span>
+              Gerado em: {formatProcessingTimestamp(artifact.createdAt) ?? artifact.createdAt}
+            </span>
+            <span>
+              Validação: {artifact.validationStatus === "passed" ? "Aprovada" : "Reprovada"}
+            </span>
           </div>
           <div className="model-badges">
             <span className="model-badge">
-              {artifact.eligibleForPublish ? "Elegível para publicação" : "Não elegível"}
+              {artifact.isCurrentlyPublished
+                ? "Publicado no cardápio"
+                : artifact.reviewStatus === "rejected"
+                  ? "Rejeitado na revisão"
+                  : artifact.eligibleForPublish
+                    ? "Elegível para publicação"
+                    : "Não elegível"}
             </span>
             {artifact.compression.meshoptApplied && <span className="model-badge">Meshopt</span>}
             {artifact.compression.ktx2Applied && <span className="model-badge">KTX2</span>}

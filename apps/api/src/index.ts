@@ -11,6 +11,7 @@ import { LocalPhotoStorage } from "./infrastructure/local-photo-storage.js";
 import { PostgresAuthRepository } from "./infrastructure/postgres-auth-repository.js";
 import { PostgresCaptureRepository } from "./infrastructure/postgres-capture-repository.js";
 import { PostgresDishRepository } from "./infrastructure/postgres-dish-repository.js";
+import { PostgresModelPublicationRepository } from "./infrastructure/postgres-model-publication-repository.js";
 import { PostgresTableRepository } from "./infrastructure/postgres-table-repository.js";
 
 dotenv.config({ path: fileURLToPath(new URL("../../../.env", import.meta.url)) });
@@ -31,6 +32,7 @@ const repository = new PostgresAuthRepository(pool);
 const dishRepository = new PostgresDishRepository(pool);
 const tableRepository = new PostgresTableRepository(pool);
 const captureRepository = new PostgresCaptureRepository(pool);
+const modelPublicationRepository = new PostgresModelPublicationRepository(pool);
 const repoRootDir = fileURLToPath(new URL("../../..", import.meta.url));
 const captureStorageDir = process.env.CAPTURE_STORAGE_DIR?.trim()
   ? path.resolve(repoRootDir, process.env.CAPTURE_STORAGE_DIR.trim())
@@ -59,6 +61,7 @@ const app = createApp(
     captureRepository,
     photoStorage,
     modelStorage,
+    modelPublicationRepository,
     ...(outboxDispatcher ? { outboxDispatcher } : {}),
   },
 );

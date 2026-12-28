@@ -262,6 +262,7 @@ describe("admin authentication", () => {
       async resolve(candidate) {
         if (candidate !== token) return null;
         return {
+          restaurantId: RESTAURANT_ID,
           restaurantName: "Restaurante Piloto",
           tableName: "Mesa 01",
           version: "2026-12-27T10:00:00.000Z",
@@ -272,6 +273,7 @@ describe("admin authentication", () => {
             priceCents: 4500 + idx * 100,
             category: "prato_principal" as const,
             coverImageUrl: null,
+            publishedModel: null,
           })),
         };
       },

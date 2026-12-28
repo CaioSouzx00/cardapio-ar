@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { PublicDishModelDto } from "./model-artifact.js";
 
 export const restaurantSchema = z.object({
   name: z.string().trim().min(1),
@@ -41,13 +42,15 @@ export type DishCategory = (typeof dishCategories)[number];
 export type DishDto = DishInput & {
   id: string;
   active: boolean;
+  publishedModelArtifactId: string | null;
+  publishedModelVersion: number | null;
   createdAt: string;
   updatedAt: string;
 };
 export type PublicDishDto = Pick<
   DishInput,
   "name" | "description" | "priceCents" | "category" | "coverImageUrl"
-> & { id: string };
+> & { id: string; publishedModel: PublicDishModelDto | null };
 
 export const tableInputSchema = z.object({ name: z.string().trim().min(1).max(80) }).strict();
 export type TableDto = {
