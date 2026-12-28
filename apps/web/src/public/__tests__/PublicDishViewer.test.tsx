@@ -23,6 +23,8 @@ describe("PublicDishViewer", () => {
       <PublicDishViewer
         modelUrl="https://cdn.example.com/dish.glb"
         dishName="Prato"
+        selectionStartedAt={performance.now()}
+        onVisible={vi.fn()}
         onFailure={vi.fn()}
       />,
     );
@@ -48,6 +50,8 @@ describe("PublicDishViewer", () => {
       <PublicDishViewer
         modelUrl="https://cdn.example.com/dish.glb"
         dishName="Prato"
+        selectionStartedAt={performance.now()}
+        onVisible={vi.fn()}
         onFailure={vi.fn()}
       />,
     );
@@ -68,6 +72,8 @@ describe("PublicDishViewer", () => {
       <PublicDishViewer
         modelUrl="https://cdn.example.com/dish.glb"
         dishName="Prato"
+        selectionStartedAt={performance.now()}
+        onVisible={vi.fn()}
         onFailure={vi.fn()}
       />,
     );
@@ -84,12 +90,46 @@ describe("PublicDishViewer", () => {
     expect(viewer.isConnected).toBe(true);
   });
 
+  it("reuses the mounted viewer when switching models and reports the visible time", async () => {
+    const onVisible = vi.fn();
+    const initialProps = {
+      modelUrl: "https://cdn.example.com/first.glb",
+      dishName: "Primeiro prato",
+      selectionStartedAt: performance.now() - 30,
+      onVisible,
+      onFailure: vi.fn(),
+    };
+    const view = render(<PublicDishViewer {...initialProps} />);
+    const viewer = getViewer();
+    setArAvailable(viewer, true);
+    await waitFor(() => expect(onVisible).toHaveBeenCalledOnce());
+
+    onVisible.mockClear();
+    const switchStartedAt = performance.now();
+    view.rerender(
+      <PublicDishViewer
+        {...initialProps}
+        modelUrl="https://cdn.example.com/second.glb"
+        dishName="Segundo prato"
+        selectionStartedAt={switchStartedAt}
+      />,
+    );
+
+    expect(getViewer()).toBe(viewer);
+    expect(viewer.getAttribute("src")).toBe("https://cdn.example.com/second.glb");
+    setArAvailable(viewer, true);
+    expect(onVisible).toHaveBeenCalledOnce();
+    expect(onVisible.mock.calls[0]?.[0]).toBeLessThan(1500);
+  });
+
   it("routes model load failures to the public 2D fallback handler", async () => {
     const onFailure = vi.fn();
     render(
       <PublicDishViewer
         modelUrl="https://cdn.example.com/missing.glb"
         dishName="Prato"
+        selectionStartedAt={performance.now()}
+        onVisible={vi.fn()}
         onFailure={onFailure}
       />,
     );

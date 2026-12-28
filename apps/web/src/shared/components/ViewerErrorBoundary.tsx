@@ -9,6 +9,7 @@ type ViewerErrorBoundaryProps = {
   children: React.ReactNode;
   fallback: React.ReactNode;
   onFailure: (failure: ViewerFailureInfo) => void;
+  resetKey?: string;
 };
 
 type ViewerErrorBoundaryState = {
@@ -28,6 +29,12 @@ export class ViewerErrorBoundary extends React.Component<
   override componentDidCatch(error: unknown): void {
     const category = classifyViewerException(error);
     this.props.onFailure(createViewerFailure(category));
+  }
+
+  override componentDidUpdate(previousProps: Readonly<ViewerErrorBoundaryProps>): void {
+    if (this.state.hasError && previousProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false });
+    }
   }
 
   override render(): React.ReactNode {

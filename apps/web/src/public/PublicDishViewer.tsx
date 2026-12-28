@@ -13,14 +13,24 @@ type ModelViewerElement = HTMLElement & {
 type PublicDishViewerProps = {
   modelUrl: string;
   dishName: string;
+  selectionStartedAt: number;
+  onVisible: (durationMs: number) => void;
   onFailure: (failure: ViewerFailureInfo) => void;
 };
 
 type ArExperienceState = "loading" | "available" | "launching" | "unavailable" | "cancelled";
 
-export function PublicDishViewer({ modelUrl, dishName, onFailure }: PublicDishViewerProps) {
+export function PublicDishViewer({
+  modelUrl,
+  dishName,
+  selectionStartedAt,
+  onVisible,
+  onFailure,
+}: PublicDishViewerProps) {
   const viewerRef = React.useRef<ModelViewerElement | null>(null);
   const experienceRef = React.useRef<ArExperienceState>("loading");
+  const selectionStartedAtRef = React.useRef(selectionStartedAt);
+  const onVisibleRef = React.useRef(onVisible);
   const onFailureRef = React.useRef(onFailure);
   const [modelReady, setModelReady] = React.useState(false);
   const [arState, setArState] = React.useState<ArExperienceState>("loading");
@@ -28,6 +38,17 @@ export function PublicDishViewer({ modelUrl, dishName, onFailure }: PublicDishVi
   React.useEffect(() => {
     onFailureRef.current = onFailure;
   }, [onFailure]);
+
+  React.useEffect(() => {
+    selectionStartedAtRef.current = selectionStartedAt;
+    onVisibleRef.current = onVisible;
+  }, [onVisible, selectionStartedAt]);
+
+  React.useEffect(() => {
+    setModelReady(false);
+    experienceRef.current = "loading";
+    setArState("loading");
+  }, [modelUrl]);
 
   React.useEffect(() => {
     const viewer = viewerRef.current;
@@ -40,6 +61,7 @@ export function PublicDishViewer({ modelUrl, dishName, onFailure }: PublicDishVi
     const handleLoad = () => {
       setModelReady(true);
       setExperienceState(viewer.canActivateAR ? "available" : "unavailable");
+      onVisibleRef.current(Math.max(0, performance.now() - selectionStartedAtRef.current));
     };
     const handleError = () => {
       const category = navigator.onLine === false ? "offline" : "network_error";
