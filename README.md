@@ -7,9 +7,10 @@ Monorepo em TypeScript para cardápio digital de restaurantes com preparação p
 - **Autenticação administrativa (`apps/api` + `apps/web`)**: login por e-mail, senha (`scrypt`) e TOTP de 6 dígitos (RFC 6238), sessões opacas com hash SHA-256 no PostgreSQL, cookie `HttpOnly` (`SameSite=Lax`, prefixo `__Host-` e `Secure` em produção), validação de `Origin` contra CSRF e rate limiting por conta/IP.
 - **Gestão de pratos (`/admin`)**: criação, listagem, edição e desativação lógica de pratos com categoria, preço em centavos, descrição e imagem de capa.
 - **Mesas e QR Codes (`/admin`)**: cadastro de mesas, ativação/desativação, geração de QR Code para download/impressão e rotação do token público.
-- **Cardápio público (`/menu/:token` e `GET /dishes`)**: exibição rápida de pratos ativos agrupados por categoria, com cache HTTP/ETag em `GET /public/tables/:token`.
+- **Cardápio público (`/menu/:token` e `GET /dishes`)**: exibição rápida de pratos ativos agrupados por categoria, com cache HTTP/ETag em `GET /public/tables/:token`, visualização 3D interativa somente para pratos com GLB validado e publicado e fallback em foto 2D.
 - **Captura guiada de fotos 3D (`/admin/dishes/:id/capture`)**: fluxo mobile-first com checklist de preparo, câmera traseira guiada (`getUserMedia` + fallback de upload), rascunho local em `IndexedDB`, validação do protocolo `v1` no cliente e no servidor, remoção de metadados EXIF/GPS/XMP/COM e gravação fora de diretórios públicos.
 - **Worker assíncrono (`apps/worker` + `apps/photogrammetry-worker`)**: relay de Transactional Outbox (`capture_outbox_events`), fila Redis/BullMQ (`capture-processing`), consumidor idempotente com heartbeat, retry limitado com backoff exponencial + jitter, pipeline Python isolado de reconstrução/otimização GLB (Meshopt/KTX2 + `gltf-validator`), artefatos versionados imutáveis (`capture_model_artifacts`), consulta de status por prato/captura (`GET /admin/dishes/processing-status`, `GET /admin/dishes/:id/processing-status`, `GET /admin/dishes/:id/captures/:captureId/job`), atualização no painel com polling moderado/backoff e prévia 3D autenticada.
+- **Controle de qualidade, publicação versionada e auditoria (`/admin`)**: painel de revisão com viewer Three.js (rotação, zoom e reset), exibição de data, status, tamanho e resultado detalhado da validação técnica, bloqueio de GLB não validado, aprovação/publicação transacional e idempotente de versões imutáveis com rollback e despublicação, rejeição com solicitação de reprocessamento ou nova captura, invalidação do cache do cardápio público (`PublicMenuCache` + `menu_cache_version`/ETag) e trilha de auditoria append-only (`model_publication_audit_logs`).
 
 ## Estrutura do repositório
 
@@ -18,7 +19,7 @@ Monorepo em TypeScript para cardápio digital de restaurantes com preparação p
 ├── .github/workflows/ci.yml      # Pipeline de CI (format:check, lint, typecheck, test, build)
 ├── apps/
 │   ├── api/                      # API Hono + PostgreSQL (pg)
-│   │   ├── migrations/           # Migrations SQL numeradas (001 a 008)
+│   │   ├── migrations/           # Migrations SQL numeradas (001 a 009)
 │   │   ├── scripts/              # Bootstrap inicial do administrador (bootstrap-admin.ts)
 │   │   └── src/
 │   │       ├── domain/           # Entidades, erros e interfaces de repositório
@@ -92,7 +93,7 @@ Antes de iniciar a API ou executar o bootstrap, gere e preencha no `.env`:
 docker compose --env-file .env -f infra/docker/docker-compose.yml up -d
 ```
 
-Aplique **todas as 8 migrations** na ordem (`001` a `008`):
+Aplique **todas as 9 migrations** na ordem (`001` a `009`):
 
 **Linux / macOS (com `psql` local e `.env` carregado):**
 
@@ -131,7 +132,7 @@ pnpm dev
 - **Web (Vite)**: `http://localhost:5173` (encaminha `/api/*` para a API removendo o prefixo `/api`)
 - **API (Hono)**: `http://localhost:3000`
 - **Worker (BullMQ + Outbox)**: inicie em paralelo em outro terminal com `pnpm --filter @cardapio/worker dev`
-- **Modo enxuto compilado (menor memória/latência local)**: após `pnpm build`, execute `node apps/api/dist/index.js`, `node apps/worker/dist/index.js` e `pnpm --filter @cardapio/web preview --port 5173`
+- **Modo enxuto compilado (menor memória/latência local)**: após `pnpm build`, execute `node apps/api/dist/main.js`, `node apps/worker/dist/main.js` e `pnpm --filter @cardapio/web preview --port 5173`
 - **Liveness**: `GET http://localhost:3000/health/live` → `{"status":"ok"}`
 - **Readiness**: `GET http://localhost:3000/health/ready` → consulta o PostgreSQL e o Redis (se `REDIS_URL` configurada) e retorna HTTP `503` se indisponíveis
 
@@ -158,8 +159,10 @@ docker compose -f infra/docker/docker-compose.yml down
 | `TRUST_PROXY`                                         | Não          | `false`                                                  | Ative `true` apenas atrás de proxy confiável que sobrescreva `X-Forwarded-For` |
 | `PILOT_RESTAURANT_ID`                                 | Sim          | `00000000-0000-4000-8000-000000000001`                   | UUID do restaurante do piloto                                                  |
 | `PILOT_RESTAURANT_NAME`                               | No bootstrap | `Restaurante Piloto`                                     | Nome do restaurante gravado pelo `bootstrap:admin`                             |
-| `CAPTURE_STORAGE_DIR`                                 | Não          | `./apps/api/storage/captures`                            | Diretório local (fora de rotas públicas) para fotos sanitizadas                |
-| `MODEL_STORAGE_DIR`                                   | Não          | `./apps/api/storage/models`                              | Diretório local (fora de rotas públicas) para artefatos `.glb` versionados     |
+| `CAPTURE_STORAGE_DIR`                                 | Worker / API | `./apps/api/storage/captures`                            | Diretório local (fora de rotas públicas) para fotos sanitizadas                |
+| `MODEL_STORAGE_DIR`                                   | Worker / API | `./apps/api/storage/models`                              | Diretório local (fora de rotas públicas) para artefatos `.glb` versionados     |
+| `PHOTOGRAMMETRY_MODULE_ROOT`                          | Sim (Worker) | `./apps/photogrammetry-worker/src`                       | Diretório fonte do módulo Python `photogrammetry_worker`                       |
+| `PHOTOGRAMMETRY_PYTHON_BIN`                           | Não          | _(autodetect `.venv` / `python`)_                        | Caminho opcional do binário Python usado pelo worker                           |
 | `PHOTOGRAMMETRY_ENGINE`                               | Não          | `colmap_openmvs`                                         | Motor 3D (`colmap_openmvs`, `meshroom`, `external_command`)                    |
 | `PHOTOGRAMMETRY_TARGET_TRIANGLES`                     | Não          | `35000`                                                  | Alvo de decimação de triângulos preservando silhueta                           |
 | `PHOTOGRAMMETRY_MAX_TEXTURE_PX`                       | Não          | `1024`                                                   | Resolução máxima de textura para dispositivos móveis                           |

@@ -1,10 +1,14 @@
 import React from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DishDto, DishProcessingStatusDto } from "@cardapio/contracts";
-import { makeProcessingJobDto } from "../../capture/__tests__/test-fixtures";
-import { computePollDelayMs, useModeratePolling } from "../../capture/hooks/useModeratePolling";
-import { DishAdminView } from "../DishAdminView";
+import {
+  makeDishModelOverviewDto,
+  makeModelArtifactDto,
+  makeProcessingJobDto,
+} from "../../capture/__tests__/test-fixtures";
+import { computePollDelayMs, useModeratePolling } from "../../shared/hooks/useModeratePolling";
+import { DishAdminView } from "../dishes/DishAdminView";
 
 afterEach(() => {
   cleanup();
@@ -12,7 +16,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function makeDish(id: string, name: string): DishDto {
+function makeDish(id: string, name: string, overrides: Partial<DishDto> = {}): DishDto {
   return {
     id,
     name,
@@ -21,8 +25,11 @@ function makeDish(id: string, name: string): DishDto {
     category: "prato_principal",
     coverImageUrl: null,
     active: true,
+    publishedModelArtifactId: null,
+    publishedModelVersion: null,
     createdAt: "2026-12-25T10:00:00.000Z",
     updatedAt: "2026-12-25T10:00:00.000Z",
+    ...overrides,
   };
 }
 
@@ -65,80 +72,14 @@ describe("DishAdminView processing status and moderate polling backoff", () => {
           startedAt: "2026-12-25T12:00:01.000Z",
           finishedAt: "2026-12-25T12:00:11.000Z",
           durationMs: 10_000,
-          modelArtifact: {
+          modelArtifact: makeModelArtifactDto({
             id: "99999999-9999-4999-8999-000000000003",
             captureId: "55555555-5555-4555-8555-000000000003",
             dishId: dishSucceeded.id,
             jobId: "77777777-7777-4777-8777-000000000003",
-            artifactVersion: 1,
-            format: "glb",
-            sha256Hex: "a".repeat(64),
             byteSize: 1_500_000,
             triangleCount: 12_000,
-            vertexCount: 6_200,
-            textureCount: 1,
-            pipelineVersion: "1.0.0",
-            engine: "colmap_openmvs",
-            engineVersion: "3.11",
-            toolVersions: { trimesh: "5.2.6" },
-            dimensions: {
-              widthMeters: 0.25,
-              heightMeters: 0.08,
-              depthMeters: 0.25,
-              min: [-0.125, 0, -0.125],
-              max: [0.125, 0.08, 0.125],
-              centeredBaseAtOrigin: true,
-            },
-            compression: {
-              ktx2Applied: false,
-              ktx2Requested: true,
-              ktx2Reason: "fallback",
-              meshoptApplied: true,
-              meshoptRequested: true,
-              meshoptReason: "ok",
-            },
-            qualityMetrics: {
-              byteSize: 1_500_000,
-              targetMaxBytes: 10 * 1024 * 1024,
-              hardMaxBytes: 12 * 1024 * 1024,
-              withinTargetBudget: true,
-              qualityToleranceUsed: false,
-              qualityProofSummary: null,
-              triangleCount: 12_000,
-              originalTriangleCount: 40_000,
-              vertexCount: 6_200,
-              meshCount: 1,
-              materialCount: 1,
-              textureCount: 1,
-              textureMaxResolutionPx: 1024,
-              hasUvs: true,
-              hasTextures: true,
-              componentCountBeforeCleanup: 2,
-              componentCountAfterCleanup: 1,
-            },
-            validationStatus: "passed",
-            validationReport: {
-              valid: true,
-              validatorName: "gltf-validator",
-              validatorVersion: "2.0.0",
-              errorCount: 0,
-              warningCount: 0,
-              checks: {
-                glbHeaderValid: true,
-                jsonChunkValid: true,
-                viewerOpenable: true,
-                coherentScale: true,
-                coherentOrientation: true,
-                visibleTexture: true,
-                withinSizeBudget: true,
-              },
-              issues: [],
-            },
-            eligibleForPublish: true,
-            publishedAt: null,
-            downloadUrl: "/api/admin/dishes/3/captures/3/model",
-            createdAt: "2026-12-25T12:00:11.000Z",
-          },
+          }),
         }),
       },
       [dishFailed.id]: {
@@ -219,6 +160,178 @@ describe("DishAdminView processing status and moderate polling backoff", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Refazer captura" }));
     expect(onOpenCapture).toHaveBeenCalledWith(dishFailed.id);
+  });
+
+  it("renders QA review panel with metadata, validation checks, preview controls, publish/rollback, and rejection", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(new Uint8Array([103, 108, 84, 70]), { status: 200 }),
+    );
+
+    const dish = makeDish("33333333-3333-4333-8333-000000000010", "Picanha na Brasa", {
+      publishedModelArtifactId: "99999999-9999-4999-8999-000000000012",
+      publishedModelVersion: 2,
+    });
+
+    const v1 = makeModelArtifactDto({
+      id: "99999999-9999-4999-8999-000000000011",
+      dishId: dish.id,
+      artifactVersion: 1,
+      byteSize: 1_800_000,
+      reviewStatus: "approved",
+      publishedAt: "2026-12-26T10:00:00.000Z",
+    });
+    const v2 = makeModelArtifactDto({
+      id: "99999999-9999-4999-8999-000000000012",
+      dishId: dish.id,
+      artifactVersion: 2,
+      byteSize: 2_500_000,
+      reviewStatus: "approved",
+      isCurrentlyPublished: true,
+      publishedAt: "2026-12-26T11:00:00.000Z",
+    });
+    const v3Invalid = makeModelArtifactDto({
+      id: "99999999-9999-4999-8999-000000000013",
+      dishId: dish.id,
+      artifactVersion: 3,
+      byteSize: 14_000_000,
+      validationStatus: "failed",
+      eligibleForPublish: false,
+      reviewStatus: "not_eligible",
+      validationReport: {
+        valid: false,
+        validatorName: "gltf-validator",
+        validatorVersion: "2.0.0",
+        errorCount: 1,
+        warningCount: 0,
+        checks: {
+          glbHeaderValid: true,
+          jsonChunkValid: true,
+          viewerOpenable: true,
+          coherentScale: false,
+          coherentOrientation: true,
+          visibleTexture: true,
+          withinSizeBudget: false,
+        },
+        issues: ["Modelo excedeu orçamento máximo de tamanho"],
+      },
+    });
+
+    const overview = makeDishModelOverviewDto({
+      dishId: dish.id,
+      publishedArtifactId: v2.id,
+      publishedArtifactVersion: 2,
+      artifacts: [v3Invalid, v2, v1],
+      auditLogs: [
+        {
+          id: "aaaaaaaa-0000-4000-8000-000000000001",
+          dishId: dish.id,
+          artifactId: v2.id,
+          artifactVersion: 2,
+          previousArtifactId: v1.id,
+          previousArtifactVersion: 1,
+          action: "published",
+          actorUserId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+          actorEmail: "gestor@restaurante.test",
+          reason: null,
+          createdAt: "2026-12-26T11:00:00.000Z",
+        },
+      ],
+    });
+
+    const onPublishModel = vi.fn();
+    const onUnpublishModel = vi.fn();
+    const onRejectModel = vi.fn();
+
+    render(
+      <DishAdminView
+        userEmail="gestor@restaurante.test"
+        dishes={[dish]}
+        tables={[]}
+        modelOverviews={{ [dish.id]: overview }}
+        reviewingDishId={dish.id}
+        tableName=""
+        draft={{
+          name: "",
+          description: "",
+          priceCents: 0,
+          category: "prato_principal",
+          coverImageUrl: null,
+        }}
+        editing={null}
+        error=""
+        busy={false}
+        onChangeTableName={vi.fn()}
+        onAddTable={vi.fn()}
+        onToggleTableActive={vi.fn()}
+        onRotateTable={vi.fn()}
+        onChangeDraft={vi.fn()}
+        onSaveDish={vi.fn()}
+        onEditDish={vi.fn()}
+        onCancelEdit={vi.fn()}
+        onDeactivateDish={vi.fn()}
+        onOpenCapture={vi.fn()}
+        onReviewModel={vi.fn()}
+        onPublishModel={onPublishModel}
+        onUnpublishModel={onUnpublishModel}
+        onRejectModel={onRejectModel}
+        onLogout={vi.fn()}
+      />,
+    );
+
+    // Dish shows published badge
+    expect(screen.getByText("3D publicado (v2)")).toBeTruthy();
+
+    // v3Invalid is selected first: blocked from publishing, shows validation issues and metadata
+    expect(screen.getByText("13.35 MB")).toBeTruthy();
+    expect(screen.getByText("Modelo excedeu orçamento máximo de tamanho")).toBeTruthy();
+    const blockedButton = screen.getByRole("button", {
+      name: "Aprovar e publicar v3",
+    }) as HTMLButtonElement;
+    expect(blockedButton.disabled).toBe(true);
+    expect(
+      screen.getByText(/Publicação bloqueada: não existe GLB aprovado na validação técnica/i),
+    ).toBeTruthy();
+
+    // Switch to v2 (currently published): mounts 3D viewer toolbar with rotation & zoom controls
+    fireEvent.click(screen.getByRole("button", { name: /v2 · Publicada/i }));
+    await waitFor(() =>
+      expect(screen.getByRole("toolbar", { name: "Controles de rotação e zoom" })).toBeTruthy(),
+    );
+    expect(screen.getByRole("button", { name: "Girar esquerda" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Girar direita" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Aproximar (+)" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Afastar (-)" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Resetar vista" })).toBeTruthy();
+
+    // Unpublish works
+    fireEvent.click(screen.getByRole("button", { name: "Despublicar 3D do cardápio" }));
+    expect(onUnpublishModel).toHaveBeenCalledWith(dish.id);
+
+    // Switch to v1: shows rollback label and triggers publish with v1.id
+    fireEvent.click(screen.getByRole("button", { name: /^v1$/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Restaurar e publicar v1" }));
+    expect(onPublishModel).toHaveBeenCalledWith(dish.id, v1.id);
+
+    // Reject validates empty reason and submits both reprocess and new_capture
+    fireEvent.click(screen.getByRole("button", { name: "Rejeitar e solicitar reprocessamento" }));
+    expect(screen.getByText(/Descreva o motivo da rejeição/i)).toBeTruthy();
+    expect(onRejectModel).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText("Motivo da rejeição"), {
+      target: { value: "Textura borrada na borda" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Rejeitar e solicitar nova captura" }));
+    expect(onRejectModel).toHaveBeenCalledWith(
+      dish.id,
+      v1.id,
+      "Textura borrada na borda",
+      "new_capture",
+    );
+
+    // Audit log is rendered
+    const auditHeading = screen.getByText(/Histórico de publicação e revisão/i);
+    expect(auditHeading).toBeTruthy();
+    expect(auditHeading.parentElement?.textContent).toContain("gestor@restaurante.test");
   });
 
   it("applies progressive backoff and pauses polling while tab is hidden", async () => {

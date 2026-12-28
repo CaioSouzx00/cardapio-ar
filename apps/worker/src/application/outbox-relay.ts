@@ -1,6 +1,8 @@
 import { captureProcessingJobPayloadSchema } from "@cardapio/contracts";
 import type { CaptureQueuePublisher, OutboxRepository } from "../domain/capture-job.js";
-import { computeBackoffDelayMs, sanitizeFailureReason } from "./backoff.js";
+import { createJsonLogger, type Logger } from "../shared/logging/logger.js";
+import { computeBackoffDelayMs } from "./backoff.js";
+import { sanitizeFailureReason } from "./failure-reason.js";
 
 export type OutboxRelayOptions = {
   batchSize?: number;
@@ -10,6 +12,7 @@ export type OutboxRelayOptions = {
   jitterRatio?: number;
   random?: () => number;
   now?: () => number;
+  logger?: Logger;
 };
 
 export type OutboxRelaySummary = {
@@ -27,6 +30,7 @@ export class OutboxRelay {
   private readonly jitterRatio: number;
   private readonly random: () => number;
   private readonly now: () => number;
+  private readonly logger: Logger;
 
   constructor(
     private readonly outboxRepository: OutboxRepository,
@@ -40,6 +44,7 @@ export class OutboxRelay {
     this.jitterRatio = options.jitterRatio ?? 0.25;
     this.random = options.random ?? Math.random;
     this.now = options.now ?? Date.now;
+    this.logger = options.logger ?? createJsonLogger();
   }
 
   async relayOnce(): Promise<OutboxRelaySummary> {
@@ -61,14 +66,11 @@ export class OutboxRelay {
           "Invalid outbox payload schema",
         );
         summary.deadLettered += 1;
-        console.error(
-          JSON.stringify({
-            event: "outbox.dead_letter",
-            outboxEventId: event.id,
-            jobId: event.aggregateId,
-            reason: "invalid_payload",
-          }),
-        );
+        this.logger.error("outbox.dead_letter", {
+          outboxEventId: event.id,
+          jobId: event.aggregateId,
+          reason: "invalid_payload",
+        });
         continue;
       }
 
@@ -76,14 +78,11 @@ export class OutboxRelay {
         await this.queuePublisher.publishCaptureJob(parsed.data);
         await this.outboxRepository.markPublished(event.id);
         summary.published += 1;
-        console.info(
-          JSON.stringify({
-            event: "outbox.published",
-            outboxEventId: event.id,
-            jobId: parsed.data.jobId,
-            captureId: parsed.data.captureId,
-          }),
-        );
+        this.logger.info("outbox.published", {
+          outboxEventId: event.id,
+          jobId: parsed.data.jobId,
+          captureId: parsed.data.captureId,
+        });
       } catch (error) {
         const nextAttempts = event.attempts + 1;
         const reason = sanitizeFailureReason(error, "Queue publish failed");
@@ -95,19 +94,16 @@ export class OutboxRelay {
             reason,
           );
           summary.deadLettered += 1;
-          console.error(
-            JSON.stringify({
-              event: "outbox.dead_letter",
-              outboxEventId: event.id,
-              jobId: parsed.data.jobId,
-              captureId: parsed.data.captureId,
-              previousStatus: "queued",
-              status: "failed",
-              failureCode: "queue_publish_exhausted",
-              attempts: nextAttempts,
-              errorType: error instanceof Error ? error.name : "UnknownError",
-            }),
-          );
+          this.logger.error("outbox.dead_letter", {
+            outboxEventId: event.id,
+            jobId: parsed.data.jobId,
+            captureId: parsed.data.captureId,
+            previousStatus: "queued",
+            status: "failed",
+            failureCode: "queue_publish_exhausted",
+            attempts: nextAttempts,
+            errorType: error instanceof Error ? error.name : "UnknownError",
+          });
         } else {
           const delayMs = computeBackoffDelayMs({
             attempt: nextAttempts,
@@ -119,15 +115,12 @@ export class OutboxRelay {
           const nextAttemptAt = new Date(this.now() + delayMs);
           await this.outboxRepository.recordRetry(event.id, nextAttempts, nextAttemptAt, reason);
           summary.retried += 1;
-          console.warn(
-            JSON.stringify({
-              event: "outbox.retry_scheduled",
-              outboxEventId: event.id,
-              jobId: parsed.data.jobId,
-              attempts: nextAttempts,
-              delayMs,
-            }),
-          );
+          this.logger.warn("outbox.retry_scheduled", {
+            outboxEventId: event.id,
+            jobId: parsed.data.jobId,
+            attempts: nextAttempts,
+            delayMs,
+          });
         }
       }
     }

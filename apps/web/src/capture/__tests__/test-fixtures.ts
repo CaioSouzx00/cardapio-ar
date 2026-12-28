@@ -2,11 +2,13 @@ import { vi } from "vitest";
 import {
   CAPTURE_REQUIRED_SLOTS,
   describeCaptureJobPresentation,
+  type CaptureModelArtifactDto,
   type CaptureProcessingJobDto,
   type CaptureProcessingStage,
   type CaptureProcessingStatus,
   type CaptureSessionDto,
   type DishDto,
+  type DishModelOverviewDto,
   type DishProcessingStatusDto,
 } from "@cardapio/contracts";
 import type { CaptureClientApi } from "../services/capture-client";
@@ -24,9 +26,112 @@ export const TEST_DISH: DishDto = {
   category: "prato_principal",
   coverImageUrl: null,
   active: true,
+  publishedModelArtifactId: null,
+  publishedModelVersion: null,
   createdAt: "2026-12-01T12:00:00.000Z",
   updatedAt: "2026-12-01T12:00:00.000Z",
 };
+
+export function makeModelArtifactDto(
+  overrides: Partial<CaptureModelArtifactDto> = {},
+): CaptureModelArtifactDto {
+  const dishId = overrides.dishId ?? TEST_DISH.id;
+  const id = overrides.id ?? "99999999-9999-4999-8999-000000000001";
+  return {
+    id,
+    captureId: "55555555-5555-4555-8555-000000000001",
+    dishId,
+    jobId: "77777777-7777-4777-8777-000000000001",
+    artifactVersion: 1,
+    format: "glb",
+    sha256Hex: "a".repeat(64),
+    byteSize: 2_500_000,
+    triangleCount: 18_400,
+    vertexCount: 9_600,
+    textureCount: 1,
+    pipelineVersion: "1.0.0",
+    engine: "colmap_openmvs",
+    engineVersion: "colmap-3.11",
+    toolVersions: { trimesh: "5.2.6" },
+    dimensions: {
+      widthMeters: 0.28,
+      heightMeters: 0.09,
+      depthMeters: 0.28,
+      min: [-0.14, 0, -0.14],
+      max: [0.14, 0.09, 0.14],
+      centeredBaseAtOrigin: true,
+    },
+    compression: {
+      ktx2Applied: false,
+      ktx2Requested: true,
+      ktx2Reason: "ktx_cli_unavailable_fallback_png",
+      meshoptApplied: true,
+      meshoptRequested: true,
+      meshoptReason: "meshopt_validated_with_decoder",
+    },
+    qualityMetrics: {
+      byteSize: 2_500_000,
+      targetMaxBytes: 10 * 1024 * 1024,
+      hardMaxBytes: 12 * 1024 * 1024,
+      withinTargetBudget: true,
+      qualityToleranceUsed: false,
+      qualityProofSummary: null,
+      triangleCount: 18_400,
+      originalTriangleCount: 64_000,
+      vertexCount: 9_600,
+      meshCount: 1,
+      materialCount: 1,
+      textureCount: 1,
+      textureMaxResolutionPx: 1024,
+      hasUvs: true,
+      hasTextures: true,
+      componentCountBeforeCleanup: 3,
+      componentCountAfterCleanup: 1,
+    },
+    validationStatus: "passed",
+    validationReport: {
+      valid: true,
+      validatorName: "gltf-validator",
+      validatorVersion: "2.0.0",
+      errorCount: 0,
+      warningCount: 0,
+      checks: {
+        glbHeaderValid: true,
+        jsonChunkValid: true,
+        viewerOpenable: true,
+        coherentScale: true,
+        coherentOrientation: true,
+        visibleTexture: true,
+        withinSizeBudget: true,
+      },
+      issues: [],
+    },
+    eligibleForPublish: true,
+    publishedAt: null,
+    reviewStatus: "pending_review",
+    isCurrentlyPublished: false,
+    reviewedAt: null,
+    reviewedByEmail: null,
+    rejectionReason: null,
+    requestedNextAction: null,
+    downloadUrl: `/api/admin/dishes/${dishId}/models/${id}`,
+    createdAt: "2026-12-25T12:10:15.000Z",
+    ...overrides,
+  };
+}
+
+export function makeDishModelOverviewDto(
+  overrides: Partial<DishModelOverviewDto> = {},
+): DishModelOverviewDto {
+  return {
+    dishId: TEST_DISH.id,
+    publishedArtifactId: null,
+    publishedArtifactVersion: null,
+    artifacts: [],
+    auditLogs: [],
+    ...overrides,
+  };
+}
 
 export class MemoryDraftStore implements CaptureDraftStore {
   record: CaptureDraftRecord | null = null;

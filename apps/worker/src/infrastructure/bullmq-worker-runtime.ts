@@ -7,11 +7,12 @@ import {
 } from "@cardapio/contracts";
 import type { CaptureJobRunner } from "../application/capture-job-processor.js";
 import { PermanentProcessingError, type CaptureQueuePublisher } from "../domain/capture-job.js";
+import { createJsonLogger, type Logger } from "../shared/logging/logger.js";
 
 export class BullmqCaptureQueuePublisher implements CaptureQueuePublisher {
   private readonly queue: Queue<CaptureProcessingJobPayload>;
 
-  constructor(redisUrl: string) {
+  constructor(redisUrl: string, logger: Logger = createJsonLogger()) {
     this.queue = new Queue<CaptureProcessingJobPayload>(CAPTURE_PROCESSING_QUEUE_NAME, {
       connection: {
         url: redisUrl,
@@ -33,7 +34,7 @@ export class BullmqCaptureQueuePublisher implements CaptureQueuePublisher {
       },
     });
     this.queue.on("error", (error) => {
-      console.warn(JSON.stringify({ event: "worker.queue_error", errorType: error.name }));
+      logger.warn("worker.queue_error", { errorType: error.name });
     });
   }
 
@@ -54,7 +55,9 @@ export function createBullmqCaptureWorker(input: {
   concurrency?: number;
   lockDurationMs?: number;
   stalledIntervalMs?: number;
+  logger?: Logger;
 }): Worker<CaptureProcessingJobPayload> {
+  const logger = input.logger ?? createJsonLogger();
   const worker = new Worker<CaptureProcessingJobPayload>(
     CAPTURE_PROCESSING_QUEUE_NAME,
     async (job: Job<CaptureProcessingJobPayload>, _token, signal) => {
@@ -81,11 +84,11 @@ export function createBullmqCaptureWorker(input: {
   );
 
   worker.on("error", (error) => {
-    console.warn(JSON.stringify({ event: "worker.redis_error", errorType: error.name }));
+    logger.warn("worker.redis_error", { errorType: error.name });
   });
 
   worker.on("stalled", (jobId) => {
-    console.warn(JSON.stringify({ event: "worker.job_stalled", jobId }));
+    logger.warn("worker.job_stalled", { jobId });
   });
 
   return worker;

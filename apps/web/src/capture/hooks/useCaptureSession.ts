@@ -16,7 +16,8 @@ import { describeSlot, nextPendingSlotKey } from "../services/capture-helpers";
 import { submitCaptureToServer } from "../services/capture-submitter";
 import type { CaptureDraftStore, LocalDraftPhoto } from "../services/draft-storage";
 import { useCaptureDraft } from "./useCaptureDraft";
-import { useModeratePolling } from "./useModeratePolling";
+import { useModeratePolling } from "../../shared/hooks/useModeratePolling";
+import { buildProcessingPollSignature, isActiveJobStatus } from "../services/job-status";
 
 export type FlowStep = "prep" | "camera" | "review" | "submitted";
 export type { CaptureClientApi } from "../services/capture-client";
@@ -35,10 +36,6 @@ const EMPTY_CHECKLIST: PrepChecklistState = {
 };
 
 const DEFAULT_JOB_POLL_MS = 3_000;
-
-function isActiveJobStatus(job: CaptureProcessingJobDto | null): boolean {
-  return job !== null && (job.status === "queued" || job.status === "processing");
-}
 
 function applyUpdatedJobs(
   sessions: CaptureSessionDto[],
@@ -95,13 +92,7 @@ export function useCaptureSession(
   );
 
   const pollSignature = React.useMemo(
-    () =>
-      activeJobEntries
-        .map(
-          ([captureId, job]) =>
-            `${captureId}:${job.id}:${job.status}:${job.currentStage ?? ""}:${job.progressPercent ?? ""}:${job.lastHeartbeatAt ?? ""}:${job.updatedAt}`,
-        )
-        .join("|"),
+    () => buildProcessingPollSignature(activeJobEntries.map(([key, job]) => ({ key, job }))),
     [activeJobEntries],
   );
 

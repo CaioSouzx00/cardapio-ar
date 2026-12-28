@@ -1,0 +1,269 @@
+import { bodyLimit } from "hono/body-limit";
+import { Hono } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
+import {
+  CAPTURE_PROTOCOL_RULES,
+  capturePhotoMetadataSchema,
+  captureSlotKeySchema,
+  createCaptureRequestSchema,
+  type CapturePhotoMetadataInput,
+} from "@cardapio/contracts";
+import type { CaptureReadUseCases } from "../application/capture-read-use-cases.js";
+import type { CaptureUseCases } from "../application/captures.js";
+import { CaptureDomainError } from "../domain/capture.js";
+import type { Logger } from "../../../shared/logging/logger.js";
+import { parseJsonSafely, type AppEnvironment } from "../../../shared/http/http-guards.js";
+import { parseUuidParam } from "../../../shared/http/parse-params.js";
+import {
+  toCaptureProcessingJobDto,
+  toCaptureSessionDto,
+  toDishProcessingStatusDto,
+} from "./capture-mapper.js";
+import { createCaptureMediaRoutes } from "./capture-media-routes.js";
+
+export const CAPTURE_ERROR_STATUS = {
+  dish_not_found: 404,
+  capture_not_found: 404,
+  capture_locked: 409,
+  capture_not_submitted: 409,
+  processing_in_progress: 409,
+  slot_limit_exceeded: 409,
+  capture_incomplete: 422,
+  insufficient_resolution: 422,
+  invalid_image: 400,
+  slot_mismatch: 400,
+  photo_too_large: 413,
+} as const satisfies Record<CaptureDomainError["code"], ContentfulStatusCode>;
+
+function parseSlot(c: Context<AppEnvironment>): string | null {
+  const parsed = captureSlotKeySchema.safeParse(c.req.param("slotKey"));
+  return parsed.success ? parsed.data : null;
+}
+
+async function parseMultipartUpload(
+  c: Context<AppEnvironment>,
+): Promise<
+  | { errorStatus: 400 | 413; errorCode: string }
+  | { file: File; metadata: CapturePhotoMetadataInput }
+> {
+  const body = await c.req.parseBody().catch(() => null);
+  if (!body) return { errorStatus: 400, errorCode: "invalid_request" };
+
+  const uploadedFile = body["file"];
+  const metadataRaw = body["metadata"];
+  if (!(uploadedFile instanceof File) || typeof metadataRaw !== "string") {
+    return { errorStatus: 400, errorCode: "invalid_request" };
+  }
+  if (uploadedFile.size > CAPTURE_PROTOCOL_RULES.maxPhotoByteSize) {
+    return { errorStatus: 413, errorCode: "photo_too_large" };
+  }
+
+  const metadataJson = await parseJsonSafely(metadataRaw);
+  const metadataParsed = capturePhotoMetadataSchema.safeParse(metadataJson);
+  if (!metadataParsed.success) {
+    return { errorStatus: 400, errorCode: "invalid_request" };
+  }
+  return { file: uploadedFile, metadata: metadataParsed.data };
+}
+
+export function createCaptureRoutes(
+  readCaptures: CaptureReadUseCases,
+  writeCaptures: CaptureUseCases,
+  requireSession: MiddlewareHandler<AppEnvironment>,
+  logger: Logger,
+) {
+  return new Hono<AppEnvironment>()
+    .get("/admin/dishes/processing-status", requireSession, async (c) => {
+      const list = await readCaptures.listDishProcessingStatuses(c.get("session").restaurantId);
+      return c.json(list.map(toDishProcessingStatusDto));
+    })
+    .get("/admin/dishes/:id/processing-status", requireSession, async (c) => {
+      const dishId = parseUuidParam(c, "id");
+      if (!dishId) return c.json({ error: "invalid_request" }, 400);
+      const session = c.get("session");
+      const status = await readCaptures.getDishProcessingStatus(session.restaurantId, dishId);
+      if (!status) return c.json({ error: "dish_not_found" }, 404);
+      if (status.processingJob) {
+        logger.info("capture.dish_status_queried", {
+          restaurantId: session.restaurantId,
+          dishId,
+          captureId: status.latestCaptureId,
+          jobId: status.processingJob.id,
+          status: status.processingJob.status,
+        });
+      }
+      return c.json(toDishProcessingStatusDto(status));
+    })
+    .get("/admin/dishes/:id/captures", requireSession, async (c) => {
+      const dishId = parseUuidParam(c, "id");
+      if (!dishId) return c.json({ error: "invalid_request" }, 400);
+      const list = await readCaptures.listByDish(c.get("session").restaurantId, dishId);
+      return list
+        ? c.json(list.map(toCaptureSessionDto))
+        : c.json({ error: "dish_not_found" }, 404);
+    })
+    .post("/admin/dishes/:id/captures", requireSession, async (c) => {
+      const dishId = parseUuidParam(c, "id");
+      if (!dishId) return c.json({ error: "invalid_request" }, 400);
+      const rawText = await c.req.text();
+      const rawBody: unknown = rawText.trim() === "" ? {} : await parseJsonSafely(rawText);
+      const parsed = createCaptureRequestSchema.safeParse(rawBody);
+      if (!parsed.success) return c.json({ error: "invalid_request" }, 400);
+
+      const session = c.get("session");
+      const capture = await writeCaptures.createOrResumeDraft(
+        session.restaurantId,
+        dishId,
+        session.userId,
+      );
+      logger.info("capture.draft_ready", {
+        restaurantId: session.restaurantId,
+        dishId,
+        captureId: capture.id,
+        photoCount: capture.photos.length,
+      });
+      return c.json(toCaptureSessionDto(capture), 201);
+    })
+    .put(
+      "/admin/dishes/:id/captures/:captureId/photos/:slotKey",
+      requireSession,
+      bodyLimit({
+        maxSize: CAPTURE_PROTOCOL_RULES.maxPhotoByteSize + 256 * 1024,
+        onError: (c) => c.json({ error: "photo_too_large" }, 413),
+      }),
+      async (c) => {
+        const dishId = parseUuidParam(c, "id");
+        const captureId = parseUuidParam(c, "captureId");
+        const slotKey = parseSlot(c);
+        if (!dishId || !captureId || !slotKey) return c.json({ error: "invalid_request" }, 400);
+
+        const upload = await parseMultipartUpload(c);
+        if ("errorStatus" in upload) return c.json({ error: upload.errorCode }, upload.errorStatus);
+
+        const session = c.get("session");
+        try {
+          const updated = await writeCaptures.saveDraftPhoto({
+            restaurantId: session.restaurantId,
+            dishId,
+            captureId,
+            slotKey,
+            metadata: upload.metadata,
+            imageBuffer: Buffer.from(await upload.file.arrayBuffer()),
+          });
+          logger.info("capture.photo_saved", {
+            restaurantId: session.restaurantId,
+            dishId,
+            captureId,
+            slotKey,
+            totalPhotos: updated.photos.length,
+          });
+          return c.json(toCaptureSessionDto(updated));
+        } catch (error) {
+          if (error instanceof CaptureDomainError) {
+            logger.info("capture.photo_rejected", {
+              restaurantId: session.restaurantId,
+              dishId,
+              captureId,
+              slotKey,
+              reason: error.code,
+            });
+          }
+          throw error;
+        }
+      },
+    )
+    .delete("/admin/dishes/:id/captures/:captureId/photos/:slotKey", requireSession, async (c) => {
+      const dishId = parseUuidParam(c, "id");
+      const captureId = parseUuidParam(c, "captureId");
+      const slotKey = parseSlot(c);
+      if (!dishId || !captureId || !slotKey) return c.json({ error: "invalid_request" }, 400);
+
+      const session = c.get("session");
+      const updated = await writeCaptures.deleteDraftPhoto(
+        session.restaurantId,
+        dishId,
+        captureId,
+        slotKey,
+      );
+      logger.info("capture.photo_deleted", {
+        restaurantId: session.restaurantId,
+        dishId,
+        captureId,
+        slotKey,
+      });
+      return c.json(toCaptureSessionDto(updated));
+    })
+    .post("/admin/dishes/:id/captures/:captureId/submit", requireSession, async (c) => {
+      const dishId = parseUuidParam(c, "id");
+      const captureId = parseUuidParam(c, "captureId");
+      if (!dishId || !captureId) return c.json({ error: "invalid_request" }, 400);
+
+      const session = c.get("session");
+      try {
+        const submitted = await writeCaptures.submitCapture(
+          session.restaurantId,
+          dishId,
+          captureId,
+        );
+        logger.info("capture.submitted", {
+          restaurantId: session.restaurantId,
+          dishId,
+          captureId,
+          totalPhotos: submitted.photos.length,
+          jobId: submitted.processingJob?.id ?? null,
+          jobStatus: submitted.processingJob?.status ?? null,
+        });
+        return c.json(toCaptureSessionDto(submitted));
+      } catch (error) {
+        if (error instanceof CaptureDomainError && error.code === "capture_incomplete") {
+          logger.info("capture.submit_blocked", {
+            restaurantId: session.restaurantId,
+            dishId,
+            captureId,
+            totalCaptured: error.validation?.totalCaptured ?? 0,
+            missingCount: error.validation?.missingRequiredSlots.length ?? 0,
+          });
+        }
+        throw error;
+      }
+    })
+    .get("/admin/dishes/:id/captures/:captureId/job", requireSession, async (c) => {
+      const dishId = parseUuidParam(c, "id");
+      const captureId = parseUuidParam(c, "captureId");
+      if (!dishId || !captureId) return c.json({ error: "invalid_request" }, 400);
+
+      const session = c.get("session");
+      const job = await readCaptures.getProcessingJob(session.restaurantId, dishId, captureId);
+      if (!job) return c.json({ error: "not_found" }, 404);
+      logger.info("capture.job_status_queried", {
+        restaurantId: session.restaurantId,
+        dishId,
+        captureId,
+        jobId: job.id,
+        status: job.status,
+      });
+      return c.json(toCaptureProcessingJobDto(job));
+    })
+    .post("/admin/dishes/:id/captures/:captureId/reprocess", requireSession, async (c) => {
+      const dishId = parseUuidParam(c, "id");
+      const captureId = parseUuidParam(c, "captureId");
+      if (!dishId || !captureId) return c.json({ error: "invalid_request" }, 400);
+
+      const session = c.get("session");
+      const requeued = await writeCaptures.reprocessCapture(
+        session.restaurantId,
+        dishId,
+        captureId,
+      );
+      logger.info("capture.reprocess_requested", {
+        restaurantId: session.restaurantId,
+        dishId,
+        captureId,
+        jobId: requeued.processingJob?.id ?? null,
+        status: requeued.processingJob?.status ?? null,
+      });
+      return c.json(toCaptureSessionDto(requeued));
+    })
+    .route("/", createCaptureMediaRoutes(readCaptures, requireSession));
+}

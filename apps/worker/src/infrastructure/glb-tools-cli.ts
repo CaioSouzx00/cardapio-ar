@@ -12,6 +12,7 @@ import {
 import { dedup, meshopt, prune, textureCompress } from "@gltf-transform/functions";
 import { validateBytes, version as validatorVersion } from "gltf-validator";
 import { MeshoptDecoder, MeshoptEncoder } from "meshoptimizer";
+import { readKtxCliPaths } from "../config.js";
 
 const execFileAsync = promisify(execFile);
 const KTX2_MAGIC = Buffer.from([
@@ -75,9 +76,10 @@ async function createConfiguredIo(): Promise<NodeIO> {
 }
 
 async function findKtxCli(): Promise<{ tool: "toktx" | "ktx"; bin: string } | null> {
+  const ktxPaths = readKtxCliPaths();
   const candidates: Array<{ tool: "toktx" | "ktx"; names: string[] }> = [
-    { tool: "toktx", names: process.env.TOKTX_PATH ? [process.env.TOKTX_PATH] : ["toktx"] },
-    { tool: "ktx", names: process.env.KTX_CLI_PATH ? [process.env.KTX_CLI_PATH] : ["ktx"] },
+    { tool: "toktx", names: ktxPaths.toktxPath ? [ktxPaths.toktxPath] : ["toktx"] },
+    { tool: "ktx", names: ktxPaths.ktxCliPath ? [ktxPaths.ktxCliPath] : ["ktx"] },
   ];
   for (const candidate of candidates) {
     for (const bin of candidate.names) {
@@ -222,7 +224,7 @@ async function main(): Promise<void> {
   if (options.command === "validate") {
     const inputBytes = new Uint8Array(await readFile(options.inputPath));
     const validation = await validateGlbBuffer(inputBytes, options.maxBytes, io);
-    console.log(JSON.stringify({ validation }));
+    process.stdout.write(`${JSON.stringify({ validation })}\n`);
     process.exitCode = validation.valid ? 0 : 2;
     return;
   }
@@ -282,8 +284,8 @@ async function main(): Promise<void> {
     toolVersions["ktx-cli"] = ktxResult.ktxVersion;
   }
 
-  console.log(
-    JSON.stringify({
+  process.stdout.write(
+    `${JSON.stringify({
       compression: {
         ktx2Applied: ktxResult.applied,
         ktx2Requested: options.enableKtx2,
@@ -295,11 +297,11 @@ async function main(): Promise<void> {
       validation: finalValidation,
       toolVersions,
       byteSize: chosenBytes.byteLength,
-    }),
+    })}\n`,
   );
 }
 
 main().catch((error) => {
-  console.error(error instanceof Error ? error.message : String(error));
+  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
   process.exitCode = 1;
 });

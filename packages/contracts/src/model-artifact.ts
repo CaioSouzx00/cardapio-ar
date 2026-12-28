@@ -20,6 +20,31 @@ export const modelValidationStatuses = ["passed", "failed"] as const;
 export type ModelValidationStatus = (typeof modelValidationStatuses)[number];
 export const modelValidationStatusSchema = z.enum(modelValidationStatuses);
 
+export const modelReviewStatuses = [
+  "pending_review",
+  "approved",
+  "rejected",
+  "not_eligible",
+] as const;
+export type ModelReviewStatus = (typeof modelReviewStatuses)[number];
+export const modelReviewStatusSchema = z.enum(modelReviewStatuses);
+
+export const modelRejectionNextActions = ["reprocess", "new_capture"] as const;
+export type ModelRejectionNextAction = (typeof modelRejectionNextActions)[number];
+export const modelRejectionNextActionSchema = z.enum(modelRejectionNextActions);
+
+export const modelAuditActions = ["published", "unpublished", "rolled_back", "rejected"] as const;
+export type ModelAuditAction = (typeof modelAuditActions)[number];
+export const modelAuditActionSchema = z.enum(modelAuditActions);
+
+export const rejectModelRequestSchema = z
+  .object({
+    reason: z.string().trim().min(3).max(500),
+    nextAction: modelRejectionNextActionSchema,
+  })
+  .strict();
+export type RejectModelRequest = z.infer<typeof rejectModelRequestSchema>;
+
 export const toolVersionsRecordSchema = z.record(
   z.string().min(1).max(64),
   z.string().min(1).max(128),
@@ -212,8 +237,54 @@ export const captureModelArtifactDtoSchema = z
     validationReport: modelValidationReportSchema,
     eligibleForPublish: z.boolean(),
     publishedAt: z.string().datetime().nullable(),
+    reviewStatus: modelReviewStatusSchema,
+    isCurrentlyPublished: z.boolean(),
+    reviewedAt: z.string().datetime().nullable(),
+    reviewedByEmail: z.string().email().nullable(),
+    rejectionReason: z.string().nullable(),
+    requestedNextAction: modelRejectionNextActionSchema.nullable(),
     downloadUrl: z.string().min(1).max(512),
     createdAt: z.string().datetime(),
   })
   .strict();
 export type CaptureModelArtifactDto = z.infer<typeof captureModelArtifactDtoSchema>;
+
+export const modelAuditEntryDtoSchema = z
+  .object({
+    id: z.string().uuid(),
+    dishId: z.string().uuid(),
+    artifactId: z.string().uuid(),
+    artifactVersion: z.number().int().min(1),
+    previousArtifactId: z.string().uuid().nullable(),
+    previousArtifactVersion: z.number().int().min(1).nullable(),
+    action: modelAuditActionSchema,
+    actorUserId: z.string().uuid(),
+    actorEmail: z.string().email(),
+    reason: z.string().nullable(),
+    createdAt: z.string().datetime(),
+  })
+  .strict();
+export type ModelAuditEntryDto = z.infer<typeof modelAuditEntryDtoSchema>;
+
+export const dishModelOverviewDtoSchema = z
+  .object({
+    dishId: z.string().uuid(),
+    publishedArtifactId: z.string().uuid().nullable(),
+    publishedArtifactVersion: z.number().int().min(1).nullable(),
+    artifacts: z.array(captureModelArtifactDtoSchema),
+    auditLogs: z.array(modelAuditEntryDtoSchema),
+  })
+  .strict();
+export type DishModelOverviewDto = z.infer<typeof dishModelOverviewDtoSchema>;
+
+export const publicDishModelDtoSchema = z
+  .object({
+    artifactId: z.string().uuid(),
+    artifactVersion: z.number().int().min(1),
+    sha256Hex: z.string().regex(/^[0-9a-f]{64}$/),
+    byteSize: z.number().int().positive(),
+    dimensions: modelDimensionsSchema,
+    url: z.string().min(1).max(512),
+  })
+  .strict();
+export type PublicDishModelDto = z.infer<typeof publicDishModelDtoSchema>;

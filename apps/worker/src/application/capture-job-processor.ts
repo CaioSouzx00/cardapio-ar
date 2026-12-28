@@ -11,7 +11,8 @@ import {
   type CaptureProcessor,
   type CaptureProgressUpdate,
 } from "../domain/capture-job.js";
-import { sanitizeFailureReason } from "./backoff.js";
+import { createJsonLogger, type Logger } from "../shared/logging/logger.js";
+import { sanitizeFailureReason } from "./failure-reason.js";
 
 export type CaptureJobRunnerOptions = {
   workerId: string;
@@ -19,6 +20,7 @@ export type CaptureJobRunnerOptions = {
   staleAfterMs?: number;
   jobTimeoutMs?: number;
   now?: () => number;
+  logger?: Logger;
 };
 
 export type JobExecutionOutcome =
@@ -43,6 +45,7 @@ export class CaptureJobRunner {
   private readonly staleAfterMs: number;
   private readonly jobTimeoutMs: number;
   private readonly now: () => number;
+  private readonly logger: Logger;
 
   constructor(
     private readonly jobRepository: CaptureJobRepository,
@@ -53,6 +56,7 @@ export class CaptureJobRunner {
     this.staleAfterMs = options.staleAfterMs ?? 20_000;
     this.jobTimeoutMs = options.jobTimeoutMs ?? 300_000;
     this.now = options.now ?? Date.now;
+    this.logger = options.logger ?? createJsonLogger();
   }
 
   async execute(
@@ -78,25 +82,19 @@ export class CaptureJobRunner {
     });
 
     if (claim.kind === "already_finished") {
-      console.info(
-        JSON.stringify({
-          event: "job.duplicate_skipped",
-          jobId: payload.jobId,
-          captureId: payload.captureId,
-          existingStatus: claim.status,
-        }),
-      );
+      this.logger.info("job.duplicate_skipped", {
+        jobId: payload.jobId,
+        captureId: payload.captureId,
+        existingStatus: claim.status,
+      });
       return { kind: "skipped", reason: "already_finished" };
     }
 
     if (claim.kind === "not_found") {
-      console.warn(
-        JSON.stringify({
-          event: "job.missing_skipped",
-          jobId: payload.jobId,
-          captureId: payload.captureId,
-        }),
-      );
+      this.logger.warn("job.missing_skipped", {
+        jobId: payload.jobId,
+        captureId: payload.captureId,
+      });
       return { kind: "skipped", reason: "not_found" };
     }
 
@@ -108,20 +106,17 @@ export class CaptureJobRunner {
     }
 
     const { job, photos } = claim;
-    console.info(
-      JSON.stringify({
-        event: "job.started",
-        jobId: job.id,
-        captureId: job.captureId,
-        dishId: job.dishId,
-        previousStatus: job.previousStatus ?? "queued",
-        status: job.status,
-        startedAt: job.startedAt.toISOString(),
-        attemptCount: job.attemptCount,
-        maxAttempts: job.maxAttempts,
-        workerId: this.options.workerId,
-      }),
-    );
+    this.logger.info("job.started", {
+      jobId: job.id,
+      captureId: job.captureId,
+      dishId: job.dishId,
+      previousStatus: job.previousStatus ?? "queued",
+      status: job.status,
+      startedAt: job.startedAt.toISOString(),
+      attemptCount: job.attemptCount,
+      maxAttempts: job.maxAttempts,
+      workerId: this.options.workerId,
+    });
 
     const attemptAbortController = new AbortController();
     let timedOut = false;
@@ -143,14 +138,11 @@ export class CaptureJobRunner {
 
     const heartbeatTimer = setInterval(() => {
       void this.jobRepository.heartbeat(job.id, this.options.workerId).catch((error) => {
-        console.warn(
-          JSON.stringify({
-            event: "job.heartbeat_failed",
-            jobId: job.id,
-            workerId: this.options.workerId,
-            errorType: error instanceof Error ? error.name : "UnknownError",
-          }),
-        );
+        this.logger.warn("job.heartbeat_failed", {
+          jobId: job.id,
+          workerId: this.options.workerId,
+          errorType: error instanceof Error ? error.name : "UnknownError",
+        });
       });
     }, this.heartbeatIntervalMs);
     heartbeatTimer.unref();
@@ -161,24 +153,18 @@ export class CaptureJobRunner {
       if (!normalized) return;
       try {
         await this.jobRepository.updateProgress(job.id, this.options.workerId, normalized);
-        console.info(
-          JSON.stringify({
-            event: "job.progress",
-            jobId: job.id,
-            captureId: job.captureId,
-            stage: normalized.stage,
-            progressPercent: normalized.progressPercent,
-          }),
-        );
+        this.logger.info("job.progress", {
+          jobId: job.id,
+          captureId: job.captureId,
+          stage: normalized.stage,
+          progressPercent: normalized.progressPercent,
+        });
       } catch (error) {
-        console.warn(
-          JSON.stringify({
-            event: "job.progress_update_failed",
-            jobId: job.id,
-            workerId: this.options.workerId,
-            errorType: error instanceof Error ? error.name : "UnknownError",
-          }),
-        );
+        this.logger.warn("job.progress_update_failed", {
+          jobId: job.id,
+          workerId: this.options.workerId,
+          errorType: error instanceof Error ? error.name : "UnknownError",
+        });
       }
     };
 
@@ -199,28 +185,25 @@ export class CaptureJobRunner {
         durationMs,
         artifact ?? undefined,
       );
-      console.info(
-        JSON.stringify({
-          event: "job.succeeded",
-          jobId: job.id,
-          captureId: job.captureId,
-          dishId: job.dishId,
-          previousStatus: job.status,
-          status: "succeeded",
-          startedAt: job.startedAt.toISOString(),
-          finishedAt: new Date(finishedAtMs).toISOString(),
-          attemptCount: job.attemptCount,
-          durationMs,
-          ...(artifact
-            ? {
-                artifactVersion: artifact.artifactVersion,
-                byteSize: artifact.byteSize,
-                triangleCount: artifact.triangleCount,
-                eligibleForPublish: artifact.eligibleForPublish,
-              }
-            : {}),
-        }),
-      );
+      this.logger.info("job.succeeded", {
+        jobId: job.id,
+        captureId: job.captureId,
+        dishId: job.dishId,
+        previousStatus: job.status,
+        status: "succeeded",
+        startedAt: job.startedAt.toISOString(),
+        finishedAt: new Date(finishedAtMs).toISOString(),
+        attemptCount: job.attemptCount,
+        durationMs,
+        ...(artifact
+          ? {
+              artifactVersion: artifact.artifactVersion,
+              byteSize: artifact.byteSize,
+              triangleCount: artifact.triangleCount,
+              eligibleForPublish: artifact.eligibleForPublish,
+            }
+          : {}),
+      });
       return { kind: "succeeded", jobId: job.id, durationMs };
     } catch (error) {
       const finishedAtMs = this.now();
@@ -247,22 +230,19 @@ export class CaptureJobRunner {
           failureCode,
           failureReason,
         );
-        console.error(
-          JSON.stringify({
-            event: "job.failed",
-            jobId: job.id,
-            captureId: job.captureId,
-            dishId: job.dishId,
-            previousStatus: job.status,
-            status: "failed",
-            startedAt: job.startedAt.toISOString(),
-            finishedAt: new Date(finishedAtMs).toISOString(),
-            attemptCount: job.attemptCount,
-            durationMs,
-            failureCode,
-            permanent: error instanceof PermanentProcessingError,
-          }),
-        );
+        this.logger.error("job.failed", {
+          jobId: job.id,
+          captureId: job.captureId,
+          dishId: job.dishId,
+          previousStatus: job.status,
+          status: "failed",
+          startedAt: job.startedAt.toISOString(),
+          finishedAt: new Date(finishedAtMs).toISOString(),
+          attemptCount: job.attemptCount,
+          durationMs,
+          failureCode,
+          permanent: error instanceof PermanentProcessingError,
+        });
         throw new PermanentProcessingError(failureCode, failureReason);
       }
 
@@ -273,19 +253,16 @@ export class CaptureJobRunner {
         failureCode,
         failureReason,
       );
-      console.warn(
-        JSON.stringify({
-          event: "job.retry_scheduled",
-          jobId: job.id,
-          captureId: job.captureId,
-          dishId: job.dishId,
-          previousStatus: job.status,
-          status: "queued",
-          attemptCount: job.attemptCount,
-          maxAttempts: job.maxAttempts,
-          failureCode,
-        }),
-      );
+      this.logger.warn("job.retry_scheduled", {
+        jobId: job.id,
+        captureId: job.captureId,
+        dishId: job.dishId,
+        previousStatus: job.status,
+        status: "queued",
+        attemptCount: job.attemptCount,
+        maxAttempts: job.maxAttempts,
+        failureCode,
+      });
       throw new TransientProcessingError(failureCode, failureReason);
     } finally {
       clearInterval(heartbeatTimer);

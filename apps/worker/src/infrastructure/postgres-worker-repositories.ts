@@ -15,6 +15,7 @@ import type {
   OutboxRepository,
   PendingOutboxEvent,
 } from "../domain/capture-job.js";
+import { withTransaction } from "./postgres/transaction.js";
 
 type OutboxRow = {
   id: string;
@@ -60,9 +61,7 @@ export class PostgresOutboxRepository implements OutboxRepository {
     });
     if (probe.rowCount === 0) return [];
 
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
+    return withTransaction(this.pool, async (client) => {
       const result = await client.query<OutboxRow>(
         `WITH claimed AS (
            SELECT id
@@ -80,23 +79,20 @@ export class PostgresOutboxRepository implements OutboxRepository {
          RETURNING e.id, e.restaurant_id, e.aggregate_id, e.event_type, e.payload, e.attempts, e.max_attempts`,
         [limit, leaseMs],
       );
-      await client.query("COMMIT");
 
-      return result.rows.map((row) => ({
-        id: row.id,
-        restaurantId: row.restaurant_id,
-        aggregateId: row.aggregate_id,
-        eventType: row.event_type,
-        payload: captureProcessingJobPayloadSchema.parse(row.payload),
-        attempts: row.attempts,
-        maxAttempts: row.max_attempts,
-      }));
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally {
-      client.release();
-    }
+      return {
+        commit: true,
+        value: result.rows.map((row) => ({
+          id: row.id,
+          restaurantId: row.restaurant_id,
+          aggregateId: row.aggregate_id,
+          eventType: row.event_type,
+          payload: captureProcessingJobPayloadSchema.parse(row.payload),
+          attempts: row.attempts,
+          maxAttempts: row.max_attempts,
+        })),
+      };
+    });
   }
 
   async markPublished(eventId: string): Promise<void> {
@@ -129,9 +125,7 @@ export class PostgresOutboxRepository implements OutboxRepository {
     attempts: number,
     lastError: string,
   ): Promise<void> {
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
+    await withTransaction(this.pool, async (client) => {
       await client.query(
         `UPDATE capture_outbox_events
          SET status = 'dead_letter', attempts = $2, last_error = $3, updated_at = now()
@@ -149,13 +143,8 @@ export class PostgresOutboxRepository implements OutboxRepository {
          WHERE id = $1 AND status = 'queued'`,
         [jobId, lastError.slice(0, 500)],
       );
-      await client.query("COMMIT");
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally {
-      client.release();
-    }
+      return { commit: true, value: undefined };
+    });
   }
 }
 
@@ -169,9 +158,7 @@ export class PostgresCaptureJobRepository implements CaptureJobRepository {
     workerId: string;
     staleAfterMs: number;
   }): Promise<ClaimJobResult> {
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
+    return withTransaction<ClaimJobResult>(this.pool, async (client) => {
       const jobResult = await client.query<JobRow>(
         `SELECT id, restaurant_id, dish_id, capture_id, status, attempt_count, max_attempts,
                 worker_id, started_at, last_heartbeat_at
@@ -183,13 +170,11 @@ export class PostgresCaptureJobRepository implements CaptureJobRepository {
 
       const existing = jobResult.rows[0];
       if (!existing) {
-        await client.query("ROLLBACK");
-        return { kind: "not_found" };
+        return { commit: false, value: { kind: "not_found" } };
       }
 
       if (existing.status === "succeeded" || existing.status === "failed") {
-        await client.query("ROLLBACK");
-        return { kind: "already_finished", status: existing.status };
+        return { commit: false, value: { kind: "already_finished", status: existing.status } };
       }
 
       if (
@@ -199,8 +184,7 @@ export class PostgresCaptureJobRepository implements CaptureJobRepository {
         existing.last_heartbeat_at !== null &&
         Date.now() - existing.last_heartbeat_at.getTime() < input.staleAfterMs
       ) {
-        await client.query("ROLLBACK");
-        return { kind: "active_elsewhere" };
+        return { commit: false, value: { kind: "active_elsewhere" } };
       }
 
       const allowStaleReclaim = existing.status === "processing";
@@ -237,7 +221,6 @@ export class PostgresCaptureJobRepository implements CaptureJobRepository {
          WHERE restaurant_id = $1 AND dish_id = $2`,
         [claimed.restaurant_id, claimed.dish_id],
       );
-      await client.query("COMMIT");
 
       const photos: CapturePhotoInput[] = photosResult.rows.map((row) => ({
         id: row.id,
@@ -251,28 +234,26 @@ export class PostgresCaptureJobRepository implements CaptureJobRepository {
       }));
 
       return {
-        kind: "claimed",
-        job: {
-          id: claimed.id,
-          restaurantId: claimed.restaurant_id,
-          dishId: claimed.dish_id,
-          captureId: claimed.capture_id,
-          status: claimed.status,
-          previousStatus: existing.status,
-          attemptCount: claimed.attempt_count,
-          maxAttempts: claimed.max_attempts,
-          workerId: input.workerId,
-          startedAt: claimed.started_at!,
-          nextArtifactVersion: Number(versionResult.rows[0]?.next_version ?? 1),
+        commit: true,
+        value: {
+          kind: "claimed",
+          job: {
+            id: claimed.id,
+            restaurantId: claimed.restaurant_id,
+            dishId: claimed.dish_id,
+            captureId: claimed.capture_id,
+            status: claimed.status,
+            previousStatus: existing.status,
+            attemptCount: claimed.attempt_count,
+            maxAttempts: claimed.max_attempts,
+            workerId: input.workerId,
+            startedAt: claimed.started_at!,
+            nextArtifactVersion: Number(versionResult.rows[0]?.next_version ?? 1),
+          },
+          photos,
         },
-        photos,
       };
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally {
-      client.release();
-    }
+    });
   }
 
   async heartbeat(jobId: string, workerId: string): Promise<boolean> {
@@ -331,9 +312,7 @@ export class PostgresCaptureJobRepository implements CaptureJobRepository {
       return result.rowCount === 1;
     }
 
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
+    return withTransaction<boolean>(this.pool, async (client) => {
       const jobUpdate = await client.query<{
         restaurant_id: string;
         dish_id: string;
@@ -355,8 +334,7 @@ export class PostgresCaptureJobRepository implements CaptureJobRepository {
         [jobId, workerId, durationMs],
       );
       if (jobUpdate.rowCount !== 1) {
-        await client.query("ROLLBACK");
-        return false;
+        return { commit: false, value: false };
       }
 
       const row = jobUpdate.rows[0]!;
@@ -400,14 +378,8 @@ export class PostgresCaptureJobRepository implements CaptureJobRepository {
         ],
       );
 
-      await client.query("COMMIT");
-      return true;
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally {
-      client.release();
-    }
+      return { commit: true, value: true };
+    });
   }
 
   async markRetryPending(

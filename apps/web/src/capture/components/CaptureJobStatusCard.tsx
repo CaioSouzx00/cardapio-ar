@@ -1,8 +1,14 @@
 import React, { Suspense } from "react";
 import type { CaptureProcessingJobDto, CaptureProcessingStatus } from "@cardapio/contracts";
+import {
+  formatProcessingDuration,
+  formatProcessingTimestamp,
+} from "../../shared/format/processing-time";
 
 const ModelPreviewViewer = React.lazy(() =>
-  import("./ModelPreviewViewer").then((module) => ({ default: module.ModelPreviewViewer })),
+  import("../../shared/components/ModelPreviewViewer").then((module) => ({
+    default: module.ModelPreviewViewer,
+  })),
 );
 
 const STATUS_LABELS: Record<CaptureProcessingStatus, string> = {
@@ -11,22 +17,6 @@ const STATUS_LABELS: Record<CaptureProcessingStatus, string> = {
   succeeded: "Concluído",
   failed: "Falhou",
 };
-
-export function formatProcessingDuration(durationMs: number | null): string | null {
-  if (durationMs === null) return null;
-  if (durationMs < 1_000) return `${durationMs} ms`;
-  if (durationMs < 60_000) return `${(durationMs / 1_000).toFixed(1)} s`;
-  const minutes = Math.floor(durationMs / 60_000);
-  const seconds = Math.round((durationMs % 60_000) / 1_000);
-  return `${minutes} min ${seconds} s`;
-}
-
-export function formatProcessingTimestamp(iso: string | null): string | null {
-  if (!iso) return null;
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return null;
-  return date.toLocaleString("pt-BR");
-}
 
 function formatByteSize(byteSize: number): string {
   if (byteSize >= 1024 * 1024) {
@@ -147,10 +137,22 @@ export function CaptureJobStatusCard({
               {artifact.dimensions.heightMeters.toFixed(2)}×
               {artifact.dimensions.depthMeters.toFixed(2)} m
             </span>
+            <span>
+              Gerado em: {formatProcessingTimestamp(artifact.createdAt) ?? artifact.createdAt}
+            </span>
+            <span>
+              Validação: {artifact.validationStatus === "passed" ? "Aprovada" : "Reprovada"}
+            </span>
           </div>
           <div className="model-badges">
             <span className="model-badge">
-              {artifact.eligibleForPublish ? "Elegível para publicação" : "Não elegível"}
+              {artifact.isCurrentlyPublished
+                ? "Publicado no cardápio"
+                : artifact.reviewStatus === "rejected"
+                  ? "Rejeitado na revisão"
+                  : artifact.eligibleForPublish
+                    ? "Elegível para publicação"
+                    : "Não elegível"}
             </span>
             {artifact.compression.meshoptApplied && <span className="model-badge">Meshopt</span>}
             {artifact.compression.ktx2Applied && <span className="model-badge">KTX2</span>}

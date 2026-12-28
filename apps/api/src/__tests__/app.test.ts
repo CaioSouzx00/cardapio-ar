@@ -1,15 +1,31 @@
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
-import type { AuthenticatedSession, AuthRepository, AdminUser } from "../domain/auth.js";
-import type { TableRepository } from "../domain/table.js";
+import type {
+  AuthenticatedSession,
+  AuthRepository,
+  AdminUser,
+} from "../modules/auth/domain/auth.js";
+import type {
+  CaptureReadRepository,
+  CaptureWriteRepository,
+} from "../modules/captures/domain/capture.js";
+import type { Dish, DishRepository } from "../modules/dishes/domain/dish.js";
+import type { ModelPublicationRepository } from "../modules/models/domain/model-publication.js";
+import type { TableRepository } from "../modules/tables/domain/table.js";
 import { createApp } from "../app.js";
-import { hashPassword } from "../application/password.js";
+import { parseApiConfig } from "../config.js";
+import { TableUseCases } from "../modules/tables/application/tables.js";
+import { PublicMenuCache } from "../shared/cache/public-menu-cache.js";
+import { hashPassword } from "../modules/auth/application/password.js";
 import {
   decryptTotpSecret,
   encryptTotpSecret,
   matchingTotpStep,
   totpCodeAtStep,
-} from "../application/totp.js";
+} from "../modules/auth/application/totp.js";
+import { DomainError } from "../shared/errors/domain-error.js";
+import { mergeErrorStatusMaps } from "../shared/http/error-mapper.js";
+import { createJsonLogger, noopLogger, type Logger } from "../shared/logging/logger.js";
 
 const ORIGIN = "http://localhost:5173";
 const RESTAURANT_ID = "pilot-restaurant-configured-on-server";
@@ -82,13 +98,162 @@ class FakeRepository implements AuthRepository {
   }
 }
 
-function appFor(repository: FakeRepository, secureCookies = false) {
-  return createApp(repository, {
-    publicAppOrigin: ORIGIN,
-    secureCookies,
-    authEncryptionKey: AUTH_KEY,
-    trustProxy: false,
+function stubDishRepo(): DishRepository {
+  return {
+    async list() {
+      return [];
+    },
+    async findById() {
+      return null;
+    },
+    async create() {
+      throw new Error("not implemented");
+    },
+    async update() {
+      return null;
+    },
+    async deactivate() {
+      return "not_found";
+    },
+  };
+}
+
+function stubTableRepo(): TableRepository {
+  return {
+    async list() {
+      return [];
+    },
+    async create() {
+      throw new Error("not implemented");
+    },
+    async setActive() {
+      return null;
+    },
+    async rotateToken() {
+      return null;
+    },
+    async resolve() {
+      return null;
+    },
+    async resolveModel() {
+      return null;
+    },
+  };
+}
+
+function stubCaptureReadRepo(): CaptureReadRepository {
+  return {
+    async dishExists() {
+      return false;
+    },
+    async listByDish() {
+      return [];
+    },
+    async listDishProcessingStatuses() {
+      return [];
+    },
+    async findDishProcessingStatus() {
+      return null;
+    },
+    async findById() {
+      return null;
+    },
+    async findProcessingJob() {
+      return null;
+    },
+    async findModelArtifact() {
+      return null;
+    },
+    async findPhoto() {
+      return null;
+    },
+  };
+}
+
+function stubCaptureWriteRepo(): CaptureWriteRepository {
+  return {
+    async createOrResumeDraft() {
+      return null;
+    },
+    async upsertDraftPhoto() {
+      return { kind: "not_found" };
+    },
+    async deleteDraftPhoto() {
+      return { kind: "not_found" };
+    },
+    async submitCapture() {
+      return { kind: "not_found" };
+    },
+    async reprocessCapture() {
+      return { kind: "not_found" };
+    },
+  };
+}
+
+function stubModelPublicationRepo(): ModelPublicationRepository {
+  return {
+    async getDishModelOverview() {
+      return null;
+    },
+    async findArtifactById() {
+      return null;
+    },
+    async publishArtifact() {
+      return { kind: "not_found" };
+    },
+    async unpublishDishModel() {
+      return { kind: "not_found" };
+    },
+    async rejectArtifact() {
+      return { kind: "not_found" };
+    },
+  };
+}
+
+function buildTestApp(options: {
+  repository: AuthRepository;
+  secureCookies?: boolean;
+  dishes?: DishRepository;
+  tables?: TableRepository;
+  publicMenuCache?: PublicMenuCache;
+  readiness?: {
+    checkDatabase: () => Promise<boolean>;
+    checkRedis: (() => Promise<boolean>) | null;
+  };
+  logger?: Logger;
+}) {
+  return createApp({
+    config: {
+      publicAppOrigin: ORIGIN,
+      publicRestaurantId: RESTAURANT_ID,
+      secureCookies: options.secureCookies ?? false,
+      authEncryptionKey: AUTH_KEY,
+      trustProxy: false,
+    },
+    repositories: {
+      auth: options.repository,
+      dishes: options.dishes ?? stubDishRepo(),
+      tables: options.tables ?? stubTableRepo(),
+      captureRead: stubCaptureReadRepo(),
+      captureWrite: stubCaptureWriteRepo(),
+      modelPublication: stubModelPublicationRepo(),
+    },
+    storage: {
+      photos: { save: async () => {}, read: async () => null, remove: async () => {} },
+      models: { read: async () => null },
+    },
+    publicMenuCache: options.publicMenuCache ?? new PublicMenuCache(),
+    outboxDispatcher: null,
+    readiness: options.readiness ?? {
+      checkDatabase: async () => true,
+      checkRedis: null,
+    },
+    logger: options.logger ?? noopLogger,
   });
+}
+
+function appFor(repository: FakeRepository, secureCookies = false) {
+  return buildTestApp({ repository, secureCookies });
 }
 
 function loginBody(email: string, password: string, step = Math.floor(Date.now() / 30_000)) {
@@ -259,9 +424,13 @@ describe("admin authentication", () => {
       async rotateToken() {
         return null;
       },
+      async resolveModel() {
+        return null;
+      },
       async resolve(candidate) {
         if (candidate !== token) return null;
         return {
+          restaurantId: RESTAURANT_ID,
           restaurantName: "Restaurante Piloto",
           tableName: "Mesa 01",
           version: "2026-12-27T10:00:00.000Z",
@@ -272,22 +441,16 @@ describe("admin authentication", () => {
             priceCents: 4500 + idx * 100,
             category: "prato_principal" as const,
             coverImageUrl: null,
+            publishedModel: null,
           })),
         };
       },
     };
 
-    const app = createApp(
-      new FakeRepository(),
-      {
-        publicAppOrigin: ORIGIN,
-        secureCookies: false,
-        authEncryptionKey: AUTH_KEY,
-        trustProxy: false,
-      },
-      undefined,
-      tableRepo,
-    );
+    const app = buildTestApp({
+      repository: new FakeRepository(),
+      tables: tableRepo,
+    });
 
     const first = await app.request(`/public/tables/${token}`, {
       headers: { "Accept-Encoding": "gzip" },
@@ -301,5 +464,468 @@ describe("admin authentication", () => {
       headers: { "Accept-Encoding": "gzip", "If-None-Match": etag },
     });
     assert.equal(revalidated.status, 304);
+  });
+
+  it("validates :id params on dishes and tables with uuidParamSchema (400 invalid_request)", async () => {
+    const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const assertPgUuid = (id: string) => {
+      if (!uuidPattern.test(id)) {
+        throw Object.assign(new Error(`invalid input syntax for type uuid: "${id}"`), {
+          code: "22P02",
+        });
+      }
+    };
+
+    const dishRepo: DishRepository = {
+      async list() {
+        return [];
+      },
+      async findById(_restaurantId, id) {
+        assertPgUuid(id);
+        return null;
+      },
+      async create() {
+        throw new Error("not implemented");
+      },
+      async update(_restaurantId, id) {
+        assertPgUuid(id);
+        return null;
+      },
+      async deactivate(_restaurantId, id) {
+        assertPgUuid(id);
+        return "not_found";
+      },
+    };
+
+    const tableRepo: TableRepository = {
+      async list() {
+        return [];
+      },
+      async create() {
+        throw new Error("not implemented");
+      },
+      async setActive(_restaurantId, id) {
+        assertPgUuid(id);
+        return null;
+      },
+      async rotateToken(_restaurantId, id) {
+        assertPgUuid(id);
+        return null;
+      },
+      async resolve() {
+        return null;
+      },
+      async resolveModel() {
+        return null;
+      },
+    };
+
+    const authRepo = new FakeRepository();
+    const app = buildTestApp({
+      repository: authRepo,
+      dishes: dishRepo,
+      tables: tableRepo,
+    });
+
+    const login = await app.request("/auth/login", {
+      method: "POST",
+      headers: { Origin: ORIGIN, "Content-Type": "application/json" },
+      body: loginBody("owner@example.test", "correct horse battery staple"),
+    });
+    const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0]!;
+
+    const getDishRes = await app.request("/admin/dishes/not-a-uuid", {
+      headers: { Cookie: cookie },
+    });
+    assert.equal(getDishRes.status, 400);
+    assert.deepEqual(await getDishRes.json(), { error: "invalid_request" });
+
+    const putDishRes = await app.request("/admin/dishes/not-a-uuid", {
+      method: "PUT",
+      headers: { Origin: ORIGIN, Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Prato",
+        description: "",
+        priceCents: 1000,
+        category: "entrada",
+        coverImageUrl: null,
+      }),
+    });
+    assert.equal(putDishRes.status, 400);
+    assert.deepEqual(await putDishRes.json(), { error: "invalid_request" });
+
+    const delDishRes = await app.request("/admin/dishes/not-a-uuid", {
+      method: "DELETE",
+      headers: { Origin: ORIGIN, Cookie: cookie },
+    });
+    assert.equal(delDishRes.status, 400);
+    assert.deepEqual(await delDishRes.json(), { error: "invalid_request" });
+
+    const patchTableRes = await app.request("/admin/tables/not-a-uuid/active", {
+      method: "PATCH",
+      headers: { Origin: ORIGIN, Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ active: true }),
+    });
+    assert.equal(patchTableRes.status, 400);
+    assert.deepEqual(await patchTableRes.json(), { error: "invalid_request" });
+
+    const rotateTableRes = await app.request("/admin/tables/not-a-uuid/rotate", {
+      method: "POST",
+      headers: { Origin: ORIGIN, Cookie: cookie },
+    });
+    assert.equal(rotateTableRes.status, 400);
+    assert.deepEqual(await rotateTableRes.json(), { error: "invalid_request" });
+  });
+
+  it("validates PATCH /admin/tables/:id/active body with tableActiveInputSchema", async () => {
+    const tableId = "00000000-0000-4000-8000-000000000010";
+    const tableRepo: TableRepository = {
+      async list() {
+        return [];
+      },
+      async create() {
+        throw new Error("not implemented");
+      },
+      async setActive(restaurantId, id, active) {
+        if (restaurantId !== RESTAURANT_ID || id !== tableId) return null;
+        return {
+          id,
+          restaurantId,
+          name: "Mesa 1",
+          token: "T".repeat(43),
+          active,
+          createdAt: new Date("2026-12-27T10:00:00.000Z"),
+          updatedAt: new Date("2026-12-27T10:00:00.000Z"),
+        };
+      },
+      async rotateToken() {
+        return null;
+      },
+      async resolve() {
+        return null;
+      },
+      async resolveModel() {
+        return null;
+      },
+    };
+
+    const app = buildTestApp({
+      repository: new FakeRepository(),
+      tables: tableRepo,
+    });
+
+    const login = await app.request("/auth/login", {
+      method: "POST",
+      headers: { Origin: ORIGIN, "Content-Type": "application/json" },
+      body: loginBody("owner@example.test", "correct horse battery staple"),
+    });
+    const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0]!;
+
+    for (const rawBody of [
+      "{",
+      JSON.stringify({}),
+      JSON.stringify({ active: "true" }),
+      JSON.stringify({ active: false, unknownField: "ignored" }),
+    ]) {
+      const res = await app.request(`/admin/tables/${tableId}/active`, {
+        method: "PATCH",
+        headers: { Origin: ORIGIN, Cookie: cookie, "Content-Type": "application/json" },
+        body: rawBody,
+      });
+      assert.equal(res.status, 400);
+      assert.deepEqual(await res.json(), { error: "invalid_request" });
+    }
+
+    const validRes = await app.request(`/admin/tables/${tableId}/active`, {
+      method: "PATCH",
+      headers: { Origin: ORIGIN, Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ active: false }),
+    });
+    assert.equal(validRes.status, 200);
+    const body = (await validRes.json()) as { id: string; active: boolean };
+    assert.equal(body.id, tableId);
+    assert.equal(body.active, false);
+  });
+
+  it("delegates table normalization, token rotation, ETag, and cache invalidation to TableUseCases", async () => {
+    const tableId = "00000000-0000-4000-8000-000000000011";
+    let storedToken = "T".repeat(43);
+    const menuCache = new PublicMenuCache();
+    menuCache.set(storedToken, {
+      restaurantId: RESTAURANT_ID,
+      restaurantName: "Restaurante Piloto",
+      tableName: "Mesa 1",
+      version: "v1",
+      dishes: [],
+    });
+    let createdName = "";
+    const tableRepo: TableRepository = {
+      async list() {
+        return [];
+      },
+      async create(restaurantId, name, token) {
+        createdName = name;
+        storedToken = token;
+        return {
+          id: tableId,
+          restaurantId,
+          name,
+          token,
+          active: true,
+          createdAt: new Date("2026-12-27T10:00:00.000Z"),
+          updatedAt: new Date("2026-12-27T10:00:00.000Z"),
+        };
+      },
+      async setActive() {
+        return null;
+      },
+      async rotateToken(restaurantId, id, token) {
+        if (restaurantId !== RESTAURANT_ID || id !== tableId) return null;
+        storedToken = token;
+        return {
+          id,
+          restaurantId,
+          name: createdName || "Mesa 1",
+          token,
+          active: true,
+          createdAt: new Date("2026-12-27T10:00:00.000Z"),
+          updatedAt: new Date("2026-12-27T10:00:00.000Z"),
+        };
+      },
+      async resolve(token) {
+        if (token !== storedToken) return null;
+        return {
+          restaurantId: RESTAURANT_ID,
+          restaurantName: "Restaurante Piloto",
+          tableName: "Mesa",
+          version: "v2",
+          dishes: [],
+        };
+      },
+      async resolveModel() {
+        return null;
+      },
+    };
+
+    const tables = new TableUseCases(tableRepo, menuCache, { read: async () => null });
+    const created = await tables.create(RESTAURANT_ID, "  Mes\u0061\u0301 01  ");
+    assert.equal(created.name, "Mesá 01");
+    assert.match(created.token, /^[A-Za-z0-9_-]{43}$/);
+
+    const resolved = await tables.resolvePublicMenu(created.token);
+    assert.ok(resolved);
+    assert.ok(menuCache.get(created.token));
+
+    const rotated = await tables.rotateToken(RESTAURANT_ID, tableId);
+    assert.ok(rotated);
+    assert.notEqual(rotated.token, created.token);
+    assert.equal(menuCache.get(created.token), null);
+  });
+
+  it("characterizes public GET /dishes JSON shape and current /health/live vs /health/ready routing", async () => {
+    const sampleDish: Dish = {
+      id: "33333333-3333-4333-8333-000000000001",
+      restaurantId: RESTAURANT_ID,
+      name: "Bruschetta",
+      description: "Pão italiano com tomate.",
+      priceCents: 2800,
+      category: "entrada",
+      coverImageUrl: null,
+      active: true,
+      publishedModelArtifactId: null,
+      publishedModelVersion: null,
+      createdAt: new Date("2026-12-27T10:00:00.000Z"),
+      updatedAt: new Date("2026-12-27T10:00:00.000Z"),
+    };
+
+    const dishRepo: DishRepository = {
+      async list(restaurantId, activeOnly, category) {
+        if (restaurantId !== RESTAURANT_ID) return [];
+        if (activeOnly && !sampleDish.active) return [];
+        if (category && category !== sampleDish.category) return [];
+        return [sampleDish];
+      },
+      async findById() {
+        return null;
+      },
+      async create() {
+        throw new Error("not implemented");
+      },
+      async update() {
+        return null;
+      },
+      async deactivate() {
+        return "not_found";
+      },
+    };
+
+    const app = buildTestApp({
+      repository: new FakeRepository(),
+      dishes: dishRepo,
+    });
+
+    const dishesRes = await app.request("/dishes");
+    assert.equal(dishesRes.status, 200);
+    assert.deepEqual(await dishesRes.json(), [
+      {
+        id: sampleDish.id,
+        name: "Bruschetta",
+        description: "Pão italiano com tomate.",
+        priceCents: 2800,
+        category: "entrada",
+        coverImageUrl: null,
+        active: true,
+        publishedModelArtifactId: null,
+        publishedModelVersion: null,
+        createdAt: "2026-12-27T10:00:00.000Z",
+        updatedAt: "2026-12-27T10:00:00.000Z",
+      },
+    ]);
+
+    const invalidCategory = await app.request("/dishes?category=invalida");
+    assert.equal(invalidCategory.status, 400);
+    assert.deepEqual(await invalidCategory.json(), { error: "invalid_request" });
+
+    const liveRes = await app.request("/health/live");
+    assert.equal(liveRes.status, 200);
+    assert.deepEqual(await liveRes.json(), { status: "ok" });
+
+    const readyRes = await app.request("/health/ready");
+    assert.equal(readyRes.status, 200);
+    assert.deepEqual(await readyRes.json(), {
+      status: "ok",
+      checks: { database: "ok", redis: "not_configured" },
+    });
+
+    const degradedApp = buildTestApp({
+      repository: new FakeRepository(),
+      readiness: {
+        checkDatabase: async () => {
+          throw new Error("db down");
+        },
+        checkRedis: async () => false,
+      },
+    });
+    const degradedRes = await degradedApp.request("/health/ready");
+    assert.equal(degradedRes.status, 503);
+    assert.deepEqual(await degradedRes.json(), {
+      status: "unavailable",
+      checks: { database: "error", redis: "error" },
+    });
+  });
+
+  it("parses and clamps API config immutably with Zod", () => {
+    const authKeyB64 = AUTH_KEY.toString("base64");
+    const cfg = parseApiConfig({
+      DATABASE_URL: "postgresql://user:pass@localhost:5432/db",
+      PILOT_RESTAURANT_ID: RESTAURANT_ID,
+      AUTH_ENCRYPTION_KEY: authKeyB64,
+      PG_POOL_MAX: "99",
+    });
+    assert.equal(Object.isFrozen(cfg), true);
+    assert.equal(cfg.publicAppOrigin, "http://localhost:5173");
+    assert.equal(cfg.poolMax, 20);
+    assert.equal(cfg.port, 3000);
+    assert.equal(cfg.redisUrl, null);
+    assert.equal(cfg.secureCookies, false);
+
+    const minClamped = parseApiConfig({
+      DATABASE_URL: "postgresql://user:pass@localhost:5432/db",
+      PILOT_RESTAURANT_ID: RESTAURANT_ID,
+      AUTH_ENCRYPTION_KEY: authKeyB64,
+      PG_POOL_MAX: "1",
+      REDIS_URL: "  redis://localhost:6379  ",
+      NODE_ENV: "production",
+      TRUST_PROXY: "true",
+      API_PORT: "4000",
+    });
+    assert.equal(minClamped.poolMax, 2);
+    assert.equal(minClamped.redisUrl, "redis://localhost:6379");
+    assert.equal(minClamped.secureCookies, true);
+    assert.equal(minClamped.trustProxy, true);
+    assert.equal(minClamped.port, 4000);
+
+    assert.throws(() => parseApiConfig({ PILOT_RESTAURANT_ID: RESTAURANT_ID }), /DATABASE_URL/);
+    assert.throws(
+      () =>
+        parseApiConfig({
+          DATABASE_URL: "postgresql://localhost/db",
+          PILOT_RESTAURANT_ID: RESTAURANT_ID,
+          AUTH_ENCRYPTION_KEY: authKeyB64,
+          API_PORT: "not-a-port",
+        }),
+      /API_PORT/,
+    );
+  });
+
+  it("maps registered domain errors without importing domain modules and redacts logger fields", async () => {
+    const infoLines: string[] = [];
+    const errorLines: string[] = [];
+    const originalInfo = console.info;
+    const originalError = console.error;
+    console.info = (msg: unknown) => {
+      infoLines.push(String(msg));
+    };
+    console.error = (msg: unknown) => {
+      errorLines.push(String(msg));
+    };
+
+    try {
+      const logger = createJsonLogger();
+      logger.info("auth.login_succeeded", {
+        userId: "u-1",
+        password: "secret-password",
+        token: "secret-token",
+      });
+      assert.deepEqual(JSON.parse(infoLines[0]!), {
+        event: "auth.login_succeeded",
+        userId: "u-1",
+        password: "[REDACTED]",
+        token: "[REDACTED]",
+      });
+
+      let throwPlainError = false;
+      const app = buildTestApp({
+        repository: new FakeRepository(),
+        logger,
+        dishes: {
+          async list() {
+            if (throwPlainError) {
+              throw new TypeError("unexpected internal crash");
+            }
+            throw new DomainError("dish_conflict", "conflict", { dishId: "d-1" });
+          },
+          async findById() {
+            return null;
+          },
+          async create() {
+            throw new Error("boom");
+          },
+          async update() {
+            return null;
+          },
+          async deactivate() {
+            return "not_found";
+          },
+        },
+      });
+      const conflictRes = await app.request("/dishes");
+      assert.equal(conflictRes.status, 409);
+      assert.deepEqual(await conflictRes.json(), { error: "dish_conflict", dishId: "d-1" });
+
+      throwPlainError = true;
+      const unhandledRes = await app.request("/dishes");
+      assert.equal(unhandledRes.status, 500);
+      assert.deepEqual(await unhandledRes.json(), { error: "internal_error" });
+      assert.deepEqual(JSON.parse(errorLines[0]!), {
+        event: "api.request_failed",
+        errorType: "TypeError",
+      });
+
+      assert.throws(() => mergeErrorStatusMaps({ dish_conflict: 409 }, { dish_conflict: 422 }));
+    } finally {
+      console.info = originalInfo;
+      console.error = originalError;
+    }
   });
 });

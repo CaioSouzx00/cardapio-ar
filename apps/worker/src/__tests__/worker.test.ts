@@ -20,10 +20,17 @@ import {
   type CaptureProcessingJobPayload,
   type CaptureProcessingStage,
 } from "@cardapio/contracts";
-import { computeBackoffDelayMs, sanitizeFailureReason } from "../application/backoff.js";
+import { computeBackoffDelayMs } from "../application/backoff.js";
 import { CaptureJobRunner } from "../application/capture-job-processor.js";
+import { sanitizeFailureReason } from "../application/failure-reason.js";
+import { OutboxPoller } from "../application/outbox-poller.js";
 import { OutboxRelay } from "../application/outbox-relay.js";
 import { CaptureValidationProcessor } from "../application/photo-integrity-processor.js";
+import {
+  parseWorkerConfig,
+  readProcessChildEnv,
+  resolveDefaultPythonExecutable,
+} from "../config.js";
 import {
   PermanentProcessingError,
   TransientProcessingError,
@@ -41,8 +48,7 @@ import { LocalPhotoReader } from "../infrastructure/local-photo-reader.js";
 import {
   PythonPhotogrammetryProcessor,
   resolveDefaultGlbToolsCommand,
-  resolveDefaultPythonExecutable,
-} from "../infrastructure/python-photogrammetry-processor.js";
+} from "../infrastructure/photogrammetry/python-photogrammetry-processor.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -629,6 +635,93 @@ describe("worker outbox relay, idempotency, heartbeat, retries, and failure hand
     assert.equal(cleaned.includes("/app/src"), false);
     assert.equal(cleaned.includes("\n"), false);
   });
+
+  it("parses worker config with Zod defaults/clamps and requires explicit storage/module paths", () => {
+    assert.throws(
+      () =>
+        parseWorkerConfig({
+          DATABASE_URL: "postgresql://user:pass@localhost/db",
+          REDIS_URL: "redis://localhost:6379",
+        }),
+      /CAPTURE_STORAGE_DIR/,
+    );
+
+    const cfg = parseWorkerConfig(
+      {
+        DATABASE_URL: "postgresql://user:pass@localhost/db",
+        REDIS_URL: "redis://localhost:6379",
+        CAPTURE_STORAGE_DIR: "./apps/api/storage/captures",
+        MODEL_STORAGE_DIR: "./apps/api/storage/models",
+        PHOTOGRAMMETRY_MODULE_ROOT: "./apps/photogrammetry-worker/src",
+        WORKER_PG_POOL_MAX: "99",
+        PHOTOGRAMMETRY_TARGET_TRIANGLES: "100",
+      },
+      { repoRootDir: "/repo", workerPackageRoot: "/repo/apps/worker" },
+    );
+    assert.equal(Object.isFrozen(cfg), true);
+    assert.equal(cfg.workerPoolMax, 10);
+    assert.equal(cfg.pipelineConfig.targetTriangles, 500);
+    assert.equal(cfg.captureStorageDir, path.resolve("/repo", "./apps/api/storage/captures"));
+    assert.equal(cfg.pythonModuleRoot, path.resolve("/repo", "./apps/photogrammetry-worker/src"));
+  });
+
+  it("schedules active, idle backoff, and error recovery ticks in OutboxPoller with fake clock", async () => {
+    const scheduled: Array<{
+      delayMs: number;
+      cleared: boolean;
+      fn: () => void;
+      unref: () => void;
+    }> = [];
+    const errors: Array<{ event: string; errorType: unknown }> = [];
+    let nextSummary: { claimed: number; published: number; retried: number; deadLettered: number } =
+      { claimed: 1, published: 1, retried: 0, deadLettered: 0 };
+    let shouldThrow = false;
+
+    const poller = new OutboxPoller(
+      {
+        async relayOnce() {
+          if (shouldThrow) throw new Error("db unavailable");
+          return nextSummary;
+        },
+      },
+      {
+        basePollMs: 2_000,
+        idlePollMs: 5_000,
+        logger: {
+          info() {},
+          warn() {},
+          error(event, fields) {
+            errors.push({ event, errorType: fields?.errorType });
+          },
+        },
+        setTimer(fn, delayMs) {
+          const entry = { delayMs, cleared: false, fn, unref() {} };
+          scheduled.push(entry);
+          return entry;
+        },
+        clearTimer(handle) {
+          (handle as { cleared: boolean }).cleared = true;
+        },
+      },
+    );
+
+    assert.equal(await poller.tickOnce(), 1_000);
+    nextSummary = { claimed: 0, published: 0, retried: 0, deadLettered: 0 };
+    assert.equal(await poller.tickOnce(), 3_000);
+    assert.equal(await poller.tickOnce(), 4_000);
+    assert.equal(await poller.tickOnce(), 5_000);
+
+    shouldThrow = true;
+    assert.equal(await poller.tickOnce(), 5_000);
+    assert.deepEqual(errors, [{ event: "worker.outbox_tick_failed", errorType: "Error" }]);
+
+    shouldThrow = false;
+    poller.start();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(scheduled.length, 1);
+    poller.stop();
+    assert.equal(scheduled[0]?.cleared, true);
+  });
 });
 
 function crc32(bytes: Buffer): number {
@@ -785,6 +878,7 @@ sys.exit(2)
         tempWorkRoot: workRoot,
         pythonExecutable: pythonBin,
         pythonModuleRoot: harnessRoot,
+        childBaseEnv: readProcessChildEnv(),
         pipelineConfig: baseConfig,
       });
 
@@ -887,6 +981,7 @@ sys.exit(2)
       pythonModuleRoot,
       glbToolsCommand: glbToolsCmd,
       allowTestFixture: true,
+      childBaseEnv: readProcessChildEnv(),
       pipelineConfig: {
         engine: "test_fixture",
         targetMaxBytes: MODEL_TARGET_MAX_BYTE_SIZE,
