@@ -241,6 +241,7 @@ GitHub Actions workflow: `.github/workflows/ci.yml`.
 - Do not rewrite Git history, force-push, delete branches, change repository settings, or merge pull requests unless explicitly asked.
 - Do not commit secrets, generated build output, local databases, `.env`, or machine-specific files.
 - Use Conventional Commits, for example: `feat(api): add dish category filter`, `fix(auth): reject reused TOTP steps`, `test(web): cover login error state`, `docs: clarify local setup`.
+- Always write Pull Request descriptions in Portuguese (`pt-BR`) starting with `O objetivo desse PR (pull request) é ...`, followed by what changed, validations actually run, and any migrations or limitations (matching `.github/PULL_REQUEST_TEMPLATE.md`).
 - Do not claim a change is ready to merge until the diff and checks have been reviewed.
 
 ## 14. Definition of done
