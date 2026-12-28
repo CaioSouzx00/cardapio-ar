@@ -70,6 +70,21 @@ export class TableUseCases {
     return result ? { restaurantId: result.restaurantId } : null;
   }
 
+  async resolvePublicAnalyticsContext(token: string): Promise<{
+    tableId: string;
+    restaurantId: string;
+    dishIds: string[];
+  } | null> {
+    const result = await this.resolveActiveTable(token);
+    return result
+      ? {
+          tableId: result.tableId,
+          restaurantId: result.restaurantId,
+          dishIds: result.dishes.map((dish) => dish.id),
+        }
+      : null;
+  }
+
   recordViewerFallback(restaurantId: string, category: ViewerFallbackCategory): void {
     const counterKey = `${restaurantId}:${category}`;
     const previous = this.fallbackCounts.get(counterKey) ?? 0;

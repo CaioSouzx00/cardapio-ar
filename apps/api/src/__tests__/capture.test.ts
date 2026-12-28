@@ -92,6 +92,11 @@ function buildCaptureTestApp(options?: { failQueueDispatch?: boolean }) {
       captureRead: captureRepository,
       captureWrite: captureRepository,
       modelPublication: modelPublicationRepository,
+      publicMenuAnalytics: {
+        record: async () => true,
+        aggregate: async () => [],
+        deleteExpired: async () => 0,
+      },
     },
     storage: {
       photos: new LocalPhotoStorage(tempStorageDir),

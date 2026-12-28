@@ -28,6 +28,13 @@ const categoryNames: Record<DishCategory, string> = {
 const money = (cents: number) =>
   new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(cents / 100);
 
+function publicMenuAnalyticsExportUrl(): string {
+  const to = new Date().toISOString().slice(0, 10);
+  const from = new Date(Date.now() - 29 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const query = new URLSearchParams({ from, to });
+  return `/api/admin/analytics/public-menu.csv?${query.toString()}`;
+}
+
 type DishAdminViewProps = {
   userEmail: string;
   dishes: DishDto[];
@@ -109,6 +116,9 @@ export function DishAdminView({
         <button type="button" className="secondary" onClick={onLogout} disabled={busy}>
           Sair
         </button>
+        <a className="analytics-export-link" href={publicMenuAnalyticsExportUrl()}>
+          Baixar uso do cardápio (30 dias, CSV)
+        </a>
       </header>
       <TableAdminSection
         tables={tables}

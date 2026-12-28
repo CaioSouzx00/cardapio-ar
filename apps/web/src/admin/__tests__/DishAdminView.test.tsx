@@ -136,6 +136,13 @@ describe("DishAdminView processing status and moderate polling backoff", () => {
     );
 
     expect(screen.getByText("Na fila")).toBeTruthy();
+    expect(
+      screen
+        .getByRole("link", { name: /Baixar uso do cardápio \(30 dias, CSV\)/ })
+        .getAttribute("href"),
+    ).toMatch(
+      /^\/api\/admin\/analytics\/public-menu\.csv\?from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}$/,
+    );
     expect(screen.getByText("Processando")).toBeTruthy();
     expect(screen.getByText("Concluído")).toBeTruthy();
     expect(screen.getByText("Falhou")).toBeTruthy();

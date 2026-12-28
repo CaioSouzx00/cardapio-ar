@@ -12,6 +12,12 @@ import type {
 import type { Dish, DishRepository } from "../modules/dishes/domain/dish.js";
 import type { ModelPublicationRepository } from "../modules/models/domain/model-publication.js";
 import type { TableRepository } from "../modules/tables/domain/table.js";
+import type {
+  PublicMenuAnalyticsContext,
+  PublicMenuAnalyticsRepository,
+  PublicMenuAnalyticsRow,
+} from "../modules/analytics/domain/public-menu-analytics.js";
+import type { PublicMenuAnalyticsEventInput } from "@cardapio/contracts";
 import { createApp } from "../app.js";
 import { parseApiConfig } from "../config.js";
 import { TableUseCases } from "../modules/tables/application/tables.js";
@@ -210,11 +216,26 @@ function stubModelPublicationRepo(): ModelPublicationRepository {
   };
 }
 
+function stubPublicMenuAnalyticsRepo(): PublicMenuAnalyticsRepository {
+  return {
+    async record() {
+      return true;
+    },
+    async aggregate() {
+      return [];
+    },
+    async deleteExpired() {
+      return 0;
+    },
+  };
+}
+
 function buildTestApp(options: {
   repository: AuthRepository;
   secureCookies?: boolean;
   dishes?: DishRepository;
   tables?: TableRepository;
+  publicMenuAnalytics?: PublicMenuAnalyticsRepository;
   publicMenuCache?: PublicMenuCache;
   readiness?: {
     checkDatabase: () => Promise<boolean>;
@@ -237,6 +258,7 @@ function buildTestApp(options: {
       captureRead: stubCaptureReadRepo(),
       captureWrite: stubCaptureWriteRepo(),
       modelPublication: stubModelPublicationRepo(),
+      publicMenuAnalytics: options.publicMenuAnalytics ?? stubPublicMenuAnalyticsRepo(),
     },
     storage: {
       photos: { save: async () => {}, read: async () => null, remove: async () => {} },
@@ -430,6 +452,7 @@ describe("admin authentication", () => {
       async resolve(candidate) {
         if (candidate !== token) return null;
         return {
+          tableId: "44444444-4444-4444-8444-444444444444",
           restaurantId: RESTAURANT_ID,
           restaurantName: "Restaurante Piloto",
           tableName: "Mesa 01",
@@ -664,6 +687,7 @@ describe("admin authentication", () => {
     let storedToken = "T".repeat(43);
     const menuCache = new PublicMenuCache();
     menuCache.set(storedToken, {
+      tableId,
       restaurantId: RESTAURANT_ID,
       restaurantName: "Restaurante Piloto",
       tableName: "Mesa 1",
@@ -707,6 +731,7 @@ describe("admin authentication", () => {
       async resolve(token) {
         if (token !== storedToken) return null;
         return {
+          tableId,
           restaurantId: RESTAURANT_ID,
           restaurantName: "Restaurante Piloto",
           tableName: "Mesa",
@@ -969,6 +994,7 @@ describe("admin authentication", () => {
       async resolve(candidate) {
         if (candidate !== activeToken) return null;
         return {
+          tableId: "44444444-4444-4444-8444-444444444444",
           restaurantId: RESTAURANT_ID,
           restaurantName: "Restaurante Piloto",
           tableName: "Mesa 07",
@@ -1082,5 +1108,205 @@ describe("admin authentication", () => {
     } finally {
       console.info = originalInfo;
     }
+  });
+
+  it("stores versioned public-menu events idempotently and exports restaurant-scoped aggregates", async () => {
+    const activeToken = "A".repeat(43);
+    const tableId = "44444444-4444-4444-8444-444444444444";
+    const dishId = "33333333-3333-4333-8333-333333333333";
+    const events: PublicMenuAnalyticsEventInput[] = [];
+    const contexts: PublicMenuAnalyticsContext[] = [];
+    const seen = new Set<string>();
+    let aggregatedRestaurantId = "";
+    const analyticsRepository: PublicMenuAnalyticsRepository = {
+      async record(context, event) {
+        contexts.push(context);
+        if (seen.has(`${context.tableId}:${event.eventId}`)) return false;
+        seen.add(`${context.tableId}:${event.eventId}`);
+        events.push(event);
+        return true;
+      },
+      async aggregate(restaurantId) {
+        aggregatedRestaurantId = restaurantId;
+        const rows: PublicMenuAnalyticsRow[] = [
+          {
+            day: "2026-12-28",
+            tableId,
+            dishId,
+            eventName: "dish_viewed",
+            fallbackCategory: null,
+            count: 2,
+          },
+        ];
+        return rows;
+      },
+      async deleteExpired() {
+        return 0;
+      },
+    };
+    const tableRepo: TableRepository = {
+      async list() {
+        return [];
+      },
+      async create() {
+        throw new Error("not implemented");
+      },
+      async setActive() {
+        return null;
+      },
+      async rotateToken() {
+        return null;
+      },
+      async resolve(candidate) {
+        if (candidate !== activeToken) return null;
+        return {
+          tableId,
+          restaurantId: RESTAURANT_ID,
+          restaurantName: "Restaurante Piloto",
+          tableName: "Mesa 07",
+          version: "2026-12-28T00:00:00.000Z:v1",
+          dishes: [
+            {
+              id: dishId,
+              name: "Prato",
+              description: "",
+              priceCents: 1000,
+              category: "prato_principal",
+              coverImageUrl: null,
+              publishedModel: null,
+            },
+          ],
+        };
+      },
+      async resolveModel() {
+        return null;
+      },
+    };
+    const auth = new FakeRepository();
+    const app = buildTestApp({
+      repository: auth,
+      tables: tableRepo,
+      publicMenuAnalytics: analyticsRepository,
+    });
+    const event = {
+      schemaVersion: 1,
+      eventId: "55555555-5555-4555-8555-555555555555",
+      eventName: "menu_opened",
+    } as const;
+
+    const invalidSchema = await app.request(`/public/tables/${activeToken}/events`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...event, restaurantId: "attacker-choice" }),
+    });
+    assert.equal(invalidSchema.status, 400);
+    const oversizedEvent = await app.request(`/public/tables/${activeToken}/events`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "x".repeat(513),
+    });
+    assert.equal(oversizedEvent.status, 400);
+    const unavailableMenu = await app.request(`/public/tables/${"B".repeat(43)}/events`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(event),
+    });
+    assert.equal(unavailableMenu.status, 404);
+
+    const first = await app.request(`/public/tables/${activeToken}/events`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "User-Agent": "PrivateDevice/1" },
+      body: JSON.stringify(event),
+    });
+    assert.equal(first.status, 201);
+    assert.equal(first.headers.get("cache-control"), "no-store");
+
+    const retry = await app.request(`/public/tables/${activeToken}/events`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(event),
+    });
+    assert.equal(retry.status, 204);
+
+    const viewed = await app.request(`/public/tables/${activeToken}/events`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        schemaVersion: 1,
+        eventId: "66666666-6666-4666-8666-666666666666",
+        eventName: "dish_viewed",
+        dishId,
+      }),
+    });
+    assert.equal(viewed.status, 201);
+
+    const unknownDish = await app.request(`/public/tables/${activeToken}/events`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        schemaVersion: 1,
+        eventId: "77777777-7777-4777-8777-777777777777",
+        eventName: "dish_viewed",
+        dishId: "88888888-8888-4888-8888-888888888888",
+      }),
+    });
+    assert.equal(unknownDish.status, 400);
+    assert.equal(events.length, 2);
+    assert.equal(contexts[0]?.tableId, tableId);
+    assert.equal(contexts[0]?.restaurantId, RESTAURANT_ID);
+    assert.deepEqual(contexts[0]?.dishIds, [dishId]);
+
+    for (let index = 0; index < 116; index += 1) {
+      const response = await app.request(`/public/tables/${activeToken}/events`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          schemaVersion: 1,
+          eventId: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+          eventName: "menu_opened",
+        }),
+      });
+      assert.equal(response.status, 201);
+    }
+    const rateLimited = await app.request(`/public/tables/${activeToken}/events`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        schemaVersion: 1,
+        eventId: "99999999-9999-4999-8999-999999999999",
+        eventName: "menu_opened",
+      }),
+    });
+    assert.equal(rateLimited.status, 429);
+
+    const anonymousExport = await app.request(
+      "/admin/analytics/public-menu.csv?from=2026-12-01&to=2026-12-28",
+    );
+    assert.equal(anonymousExport.status, 401);
+    const login = await app.request("/auth/login", {
+      method: "POST",
+      headers: { Origin: ORIGIN, "Content-Type": "application/json" },
+      body: loginBody("owner@example.test", "correct horse battery staple"),
+    });
+    const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const invalidExportRange = await app.request(
+      "/admin/analytics/public-menu.csv?from=2026-02-31&to=2026-12-28",
+      { headers: { Cookie: cookie } },
+    );
+    assert.equal(invalidExportRange.status, 400);
+    const tooWideExportRange = await app.request(
+      "/admin/analytics/public-menu.csv?from=2026-01-01&to=2026-12-28",
+      { headers: { Cookie: cookie } },
+    );
+    assert.equal(tooWideExportRange.status, 400);
+    const csv = await app.request(
+      "/admin/analytics/public-menu.csv?from=2026-12-01&to=2026-12-28",
+      { headers: { Cookie: cookie } },
+    );
+    assert.equal(csv.status, 200);
+    assert.equal(aggregatedRestaurantId, RESTAURANT_ID);
+    const csvText = await csv.text();
+    assert.match(csvText, /day,table_id,dish_id,event_name,fallback_category,count/);
+    assert.match(csvText, /2026-12-28,44444444-4444-4444-8444-444444444444/);
   });
 });

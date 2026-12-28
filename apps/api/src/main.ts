@@ -13,6 +13,7 @@ import { PostgresCaptureWriteRepository } from "./modules/captures/infrastructur
 import { PostgresDishRepository } from "./modules/dishes/infrastructure/postgres-dish-repository.js";
 import { PostgresModelPublicationRepository } from "./modules/models/infrastructure/postgres-model-publication-repository.js";
 import { PostgresTableRepository } from "./modules/tables/infrastructure/postgres-table-repository.js";
+import { PostgresPublicMenuAnalyticsRepository } from "./modules/analytics/infrastructure/postgres-public-menu-analytics-repository.js";
 import { PublicMenuCache } from "./shared/cache/public-menu-cache.js";
 import { createJsonLogger } from "./shared/logging/logger.js";
 import { startApiTelemetry } from "./shared/telemetry.js";
@@ -30,6 +31,7 @@ const pool = new Pool({
   connectionTimeoutMillis: 5_000,
   application_name: "cardapio-api",
 });
+const publicMenuAnalyticsRepository = new PostgresPublicMenuAnalyticsRepository(pool);
 
 const outboxDispatcher = config.redisUrl
   ? new BullmqOutboxDispatcher(pool, config.redisUrl, logger)
@@ -50,6 +52,7 @@ const app = createApp({
     captureRead: new PostgresCaptureReadRepository(pool),
     captureWrite: new PostgresCaptureWriteRepository(pool),
     modelPublication: new PostgresModelPublicationRepository(pool),
+    publicMenuAnalytics: publicMenuAnalyticsRepository,
   },
   storage: {
     photos: new LocalPhotoStorage(config.captureStorageDir),
@@ -67,6 +70,19 @@ const app = createApp({
   logger,
 });
 
+const analyticsRetentionTimer = setInterval(
+  () => {
+    void publicMenuAnalyticsRepository.deleteExpired().catch(() => {
+      logger.error("public_menu.analytics_retention_failed");
+    });
+  },
+  24 * 60 * 60 * 1000,
+);
+analyticsRetentionTimer.unref();
+void publicMenuAnalyticsRepository.deleteExpired().catch(() => {
+  logger.error("public_menu.analytics_retention_failed");
+});
+
 const server = serve({ fetch: app.fetch, port: config.port }, (info) =>
   console.log(`API listening on port ${info.port}`),
 );
@@ -76,6 +92,7 @@ if ("keepAliveTimeout" in server) {
 }
 
 async function shutdown() {
+  clearInterval(analyticsRetentionTimer);
   server.close();
   await outboxDispatcher?.close().catch(() => undefined);
   await pool.end().catch(() => undefined);

@@ -1,6 +1,8 @@
 import {
+  publicMenuAnalyticsEventInputSchema,
   publicMenuResponseSchema,
-  viewerFallbackEventInputSchema,
+  type PublicMenuAnalyticsEventInput,
+  type PublicMenuAnalyticsEventName,
   type PublicMenuResponse,
   type ViewerFallbackCategory,
 } from "@cardapio/contracts";
@@ -52,14 +54,25 @@ export async function fetchPublicMenu(
   });
 }
 
-export async function reportPublicViewerFallback(
+export function createPublicMenuAnalyticsEvent(
+  eventName: PublicMenuAnalyticsEventName,
+  options?: { dishId?: string; fallbackCategory?: ViewerFallbackCategory },
+): PublicMenuAnalyticsEventInput {
+  return publicMenuAnalyticsEventInputSchema.parse({
+    schemaVersion: 1,
+    eventId: crypto.randomUUID(),
+    eventName,
+    ...options,
+  });
+}
+
+export async function reportPublicMenuEvent(
   token: string,
-  category: ViewerFallbackCategory,
+  event: PublicMenuAnalyticsEventInput,
 ): Promise<void> {
-  const body = viewerFallbackEventInputSchema.parse({ category });
-  const encoded = jsonInit(body);
+  const encoded = jsonInit(publicMenuAnalyticsEventInputSchema.parse(event));
   await requestVoid(
-    api.public.tables[":token"]["viewer-fallback"].$post(
+    api.public.tables[":token"].events.$post(
       { param: { token } },
       {
         init: {
@@ -70,4 +83,15 @@ export async function reportPublicViewerFallback(
       },
     ),
   );
+}
+
+export function reportViewerFallback(
+  token: string,
+  category: ViewerFallbackCategory,
+  dishId?: string,
+): PublicMenuAnalyticsEventInput {
+  return createPublicMenuAnalyticsEvent("fallback_shown", {
+    fallbackCategory: category,
+    ...(dishId ? { dishId } : {}),
+  });
 }

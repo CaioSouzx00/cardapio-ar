@@ -152,12 +152,17 @@ function parseFallbackPostCategories(
   const categories: string[] = [];
   for (const [input, init] of calls) {
     const url = getRequestUrl(input);
-    if (url.includes("/viewer-fallback")) {
+    if (url.includes("/events")) {
       const bodyRaw =
         typeof init?.body === "string" ? init.body : input instanceof Request ? null : null;
       if (bodyRaw) {
-        const parsed = JSON.parse(bodyRaw) as { category?: string };
-        if (parsed.category) categories.push(parsed.category);
+        const parsed = JSON.parse(bodyRaw) as {
+          eventName?: string;
+          fallbackCategory?: string;
+        };
+        if (parsed.eventName === "fallback_shown" && parsed.fallbackCategory) {
+          categories.push(parsed.fallbackCategory);
+        }
       }
     }
   }
@@ -196,6 +201,42 @@ afterEach(() => {
 });
 
 describe("PublicMenuView 2D primary fallback, zoom dialog, and aggregated failure telemetry", () => {
+  it("records menu opening, dish consultation, and 3D intent without waiting for analytics", async () => {
+    const recordedEvents: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = getRequestUrl(input);
+      if (url.includes("/events")) {
+        const raw =
+          typeof init?.body === "string"
+            ? init.body
+            : input instanceof Request
+              ? await input.clone().text()
+              : "{}";
+        const event = JSON.parse(raw) as { eventName?: string };
+        if (event.eventName) recordedEvents.push(event.eventName);
+        return new Promise<Response>(() => undefined);
+      }
+      return new Response(
+        JSON.stringify({
+          restaurantName: "Restaurante Piloto",
+          tableName: "04",
+          dishes: makeSampleDishes(),
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+
+    render(<PublicMenuView token={TOKEN} />);
+    await screen.findByText("Prato com 3D");
+    await waitFor(() => expect(recordedEvents).toContain("menu_opened"));
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Ver detalhes e foto" })[0]!);
+    await waitFor(() => expect(recordedEvents).toContain("dish_viewed"));
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Ver na mesa" }));
+    await waitFor(() => expect(recordedEvents).toContain("view_3d_clicked"));
+  });
+
   it("does not mount an AR viewer on menu open and explains camera access only after explicit intent", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(
@@ -317,9 +358,15 @@ describe("PublicMenuView 2D primary fallback, zoom dialog, and aggregated failur
 
       vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
         const url = getRequestUrl(input);
-        if (url.includes("/viewer-fallback")) {
-          if (typeof init?.body === "string") recordedBodies.push(init.body);
-          else if (input instanceof Request) recordedBodies.push(await input.clone().text());
+        if (url.includes("/events")) {
+          if (typeof init?.body === "string") {
+            const body = JSON.parse(init.body) as { eventName?: string };
+            if (body.eventName === "fallback_shown") recordedBodies.push(init.body);
+          } else if (input instanceof Request) {
+            const raw = await input.clone().text();
+            const body = JSON.parse(raw) as { eventName?: string };
+            if (body.eventName === "fallback_shown") recordedBodies.push(raw);
+          }
           return new Response(null, { status: 204 });
         }
         return new Response(
@@ -355,7 +402,18 @@ describe("PublicMenuView 2D primary fallback, zoom dialog, and aggregated failur
 
       // Aggregated fallback event is sent once with unsupported_device
       await waitFor(() => expect(recordedBodies).toHaveLength(1));
-      expect(JSON.parse(recordedBodies[0] ?? "{}")).toEqual({ category: "unsupported_device" });
+      const fallbackEvent = JSON.parse(recordedBodies[0] ?? "{}") as {
+        schemaVersion?: number;
+        eventId?: string;
+        eventName?: string;
+        fallbackCategory?: string;
+      };
+      expect(fallbackEvent).toMatchObject({
+        schemaVersion: 1,
+        eventName: "fallback_shown",
+        fallbackCategory: "unsupported_device",
+      });
+      expect(fallbackEvent.eventId).toMatch(/^[0-9a-f-]{36}$/);
 
       // Customer can open large photo with zoom and inspect dish info on mobile
       fireEvent.click(screen.getByRole("button", { name: "Ampliar foto de Prato com 3D" }));
@@ -380,7 +438,7 @@ describe("PublicMenuView 2D primary fallback, zoom dialog, and aggregated failur
     const dishes = makeSampleDishes();
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = getRequestUrl(input);
-      if (url.includes("/viewer-fallback")) return new Response(null, { status: 204 });
+      if (url.includes("/events")) return new Response(null, { status: 204 });
       if (url.includes("/models/")) return new Response(null, { status: 404 });
       return new Response(
         JSON.stringify({ restaurantName: "Restaurante Piloto", tableName: "04", dishes }),
@@ -422,7 +480,7 @@ describe("PublicMenuView 2D primary fallback, zoom dialog, and aggregated failur
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = getRequestUrl(input);
-      if (url.includes("/viewer-fallback")) {
+      if (url.includes("/events")) {
         if (!navigator.onLine) {
           throw new TypeError("Failed to fetch");
         }
@@ -432,8 +490,13 @@ describe("PublicMenuView 2D primary fallback, zoom dialog, and aggregated failur
             : input instanceof Request
               ? await input.clone().text()
               : "{}";
-        const parsed = JSON.parse(raw) as { category?: string };
-        if (parsed.category) recordedCategories.push(parsed.category);
+        const parsed = JSON.parse(raw) as {
+          eventName?: string;
+          fallbackCategory?: string;
+        };
+        if (parsed.eventName === "fallback_shown" && parsed.fallbackCategory) {
+          recordedCategories.push(parsed.fallbackCategory);
+        }
         return new Response(null, { status: 204 });
       }
       if (url.includes("/models/")) {

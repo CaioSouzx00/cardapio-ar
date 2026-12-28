@@ -1,12 +1,13 @@
 import React from "react";
 import type { ViewerFallbackCategory } from "@cardapio/contracts";
-import { reportPublicViewerFallback } from "./public-menu-client";
+import { reportPublicMenuEvent, reportViewerFallback } from "./public-menu-client";
 
 const MAX_PENDING_OFFLINE_EVENTS = 10;
+type PendingFallback = ReturnType<typeof reportViewerFallback>;
 
 export function useViewerFallbackTelemetry(token: string) {
   const reportedKeysRef = React.useRef<Set<string>>(new Set());
-  const pendingOfflineRef = React.useRef<ViewerFallbackCategory[]>([]);
+  const pendingOfflineRef = React.useRef<PendingFallback[]>([]);
 
   React.useEffect(() => {
     reportedKeysRef.current.clear();
@@ -18,8 +19,8 @@ export function useViewerFallbackTelemetry(token: string) {
       if (pendingOfflineRef.current.length === 0) return;
       const queued = [...pendingOfflineRef.current];
       pendingOfflineRef.current = [];
-      for (const category of queued) {
-        void reportPublicViewerFallback(token, category).catch(() => {
+      for (const event of queued) {
+        void reportPublicMenuEvent(token, event).catch(() => {
           // Best-effort telemetry: drop silently if retry still fails.
         });
       }
@@ -30,25 +31,26 @@ export function useViewerFallbackTelemetry(token: string) {
   }, [token]);
 
   return React.useCallback(
-    (scopeKey: string, category: ViewerFallbackCategory) => {
+    (scopeKey: string, category: ViewerFallbackCategory, dishId?: string) => {
       const dedupeKey = `${scopeKey}:${category}`;
       if (reportedKeysRef.current.has(dedupeKey)) return;
       reportedKeysRef.current.add(dedupeKey);
+      const event = reportViewerFallback(token, category, dishId);
 
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
         if (pendingOfflineRef.current.length < MAX_PENDING_OFFLINE_EVENTS) {
-          pendingOfflineRef.current.push(category);
+          pendingOfflineRef.current.push(event);
         }
         return;
       }
 
-      void reportPublicViewerFallback(token, category).catch(() => {
+      void reportPublicMenuEvent(token, event).catch(() => {
         if (
           typeof navigator !== "undefined" &&
           navigator.onLine === false &&
           pendingOfflineRef.current.length < MAX_PENDING_OFFLINE_EVENTS
         ) {
-          pendingOfflineRef.current.push(category);
+          pendingOfflineRef.current.push(event);
         }
       });
     },

@@ -183,11 +183,12 @@ class InMemoryModelTestStore implements ModelPublicationRepository {
   ]);
   tables = new Map<
     string,
-    { restaurantId: string; restaurantName: string; tableName: string; active: boolean }
+    { id: string; restaurantId: string; restaurantName: string; tableName: string; active: boolean }
   >([
     [
       TABLE_TOKEN_A,
       {
+        id: "44444444-4444-4444-8444-444444444444",
         restaurantId: RESTAURANT_A,
         restaurantName: "Restaurante A",
         tableName: "Mesa 01",
@@ -197,6 +198,7 @@ class InMemoryModelTestStore implements ModelPublicationRepository {
     [
       TABLE_TOKEN_B,
       {
+        id: "44444444-4444-4444-8444-444444444445",
         restaurantId: RESTAURANT_B,
         restaurantName: "Restaurante B",
         tableName: "Mesa 02",
@@ -611,6 +613,7 @@ class InMemoryModelTestStore implements ModelPublicationRepository {
         );
         const menuVer = this.menuVersions.get(table.restaurantId) ?? 1;
         return {
+          tableId: table.id,
           restaurantId: table.restaurantId,
           restaurantName: table.restaurantName,
           tableName: table.tableName,
@@ -834,6 +837,11 @@ async function seedSubmittedCaptureWithArtifacts() {
       captureRead: captureRepo,
       captureWrite: captureRepo,
       modelPublication: store,
+      publicMenuAnalytics: {
+        record: async () => true,
+        aggregate: async () => [],
+        deleteExpired: async () => 0,
+      },
     },
     storage: {
       photos: new LocalPhotoStorage(tempStorageDir),
