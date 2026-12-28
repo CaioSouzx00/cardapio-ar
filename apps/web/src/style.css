@@ -678,13 +678,25 @@ button:disabled {
   margin-top: 0.6rem;
 }
 
-.public-ar-action {
+.public-dish-viewer {
   display: grid;
   gap: 0.65rem;
   margin-block: 0.75rem;
 }
 
-.public-ar-action p {
+.public-dish-viewer model-viewer {
+  display: block;
+  border: 1px solid #cfdcd1;
+  border-radius: 0.65rem;
+  overflow: hidden;
+}
+
+.public-dish-viewer-actions {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.public-dish-viewer-actions p {
   margin: 0;
 }
 .menu-item-3d-actions button {

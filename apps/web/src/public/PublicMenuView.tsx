@@ -9,13 +9,8 @@ import { DishPhotoZoomModal } from "./DishPhotoZoomModal";
 import { fetchPublicMenu } from "./public-menu-client";
 import { useViewerFallbackTelemetry } from "./useViewerFallbackTelemetry";
 
-const ModelPreviewViewer = React.lazy(() =>
-  import("../shared/components/ModelPreviewViewer").then((module) => ({
-    default: module.ModelPreviewViewer,
-  })),
-);
-const PublicArAction = React.lazy(() =>
-  import("./PublicArAction").then((module) => ({ default: module.PublicArAction })),
+const PublicDishViewer = React.lazy(() =>
+  import("./PublicDishViewer").then((module) => ({ default: module.PublicDishViewer })),
 );
 
 const categoryNames: Record<DishCategory, string> = {
@@ -343,50 +338,15 @@ export function PublicMenuView({ token }: { token: string }) {
                             >
                               <Suspense
                                 fallback={
-                                  <div className="menu-3d-loading">
-                                    Preparando realidade aumentada…
-                                  </div>
+                                  <div className="menu-3d-loading">Carregando prévia 3D…</div>
                                 }
                               >
-                                <PublicArAction
+                                <PublicDishViewer
                                   modelUrl={d.publishedModel.url}
                                   dishName={d.name}
-                                  onUnsupported={() =>
-                                    handleViewerFailure(d.id, {
-                                      category: "unsupported_device",
-                                      message:
-                                        "A realidade aumentada não está disponível neste aparelho. Exibindo a foto do prato.",
-                                      recoverable: false,
-                                    })
-                                  }
-                                  onCancelled={() => undefined}
+                                  onFailure={(failure) => handleViewerFailure(d.id, failure)}
                                 />
                               </Suspense>
-                              {viewerSupported && (
-                                <Suspense
-                                  fallback={
-                                    <div className="menu-3d-loading">
-                                      <p className="job-status-meta">Carregando visualização 3D…</p>
-                                      <button
-                                        type="button"
-                                        className="secondary"
-                                        onClick={() => setOpen3dDishId(null)}
-                                      >
-                                        Voltar para visualização 2D
-                                      </button>
-                                    </div>
-                                  }
-                                >
-                                  <ModelPreviewViewer
-                                    downloadUrl={d.publishedModel.url}
-                                    dishLabel={`Visualização 3D de ${d.name}`}
-                                    credentials="omit"
-                                    fallback2dUrl={d.coverImageUrl}
-                                    fallback2dAlt={d.name}
-                                    onFailure={(failure) => handleViewerFailure(d.id, failure)}
-                                  />
-                                </Suspense>
-                              )}
                             </ViewerErrorBoundary>
                           )}
                         </div>
