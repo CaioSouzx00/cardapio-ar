@@ -1,0 +1,101 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+vi.mock("@google/model-viewer", () => ({}));
+import { PublicDishViewer } from "../PublicDishViewer";
+
+afterEach(cleanup);
+
+function getViewer(): HTMLElement & { canActivateAR: boolean; activateAR: () => void } {
+  const viewer = document.querySelector("model-viewer");
+  if (!viewer) throw new Error("model-viewer was not rendered");
+  return viewer as HTMLElement & { canActivateAR: boolean; activateAR: () => void };
+}
+
+function setArAvailable(viewer: ReturnType<typeof getViewer>, available: boolean): void {
+  Object.defineProperty(viewer, "canActivateAR", { configurable: true, value: available });
+  viewer.dispatchEvent(new Event("load"));
+}
+
+describe("PublicDishViewer", () => {
+  it("shows the GLB preview with fixed scale and launches AR only after the explicit button press", async () => {
+    const activateAR = vi.fn();
+    render(
+      <PublicDishViewer
+        modelUrl="https://cdn.example.com/dish.glb"
+        dishName="Prato"
+        onFailure={vi.fn()}
+      />,
+    );
+
+    const viewer = getViewer();
+    Object.defineProperty(viewer, "activateAR", { configurable: true, value: activateAR });
+    expect(viewer.getAttribute("src")).toBe("https://cdn.example.com/dish.glb");
+    expect(viewer.getAttribute("ar-modes")).toBe("scene-viewer quick-look");
+    expect(viewer.getAttribute("ar-placement")).toBe("floor");
+    expect(viewer.getAttribute("ar-scale")).toBe("fixed");
+    expect(viewer.hasAttribute("camera-controls")).toBe(true);
+    expect(activateAR).not.toHaveBeenCalled();
+
+    setArAvailable(viewer, true);
+    const button = await screen.findByRole("button", { name: "Abrir na câmera" });
+    expect(activateAR).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    expect(activateAR).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the 3D preview available and explains when AR cannot be opened", async () => {
+    render(
+      <PublicDishViewer
+        modelUrl="https://cdn.example.com/dish.glb"
+        dishName="Prato"
+        onFailure={vi.fn()}
+      />,
+    );
+    const viewer = getViewer();
+    setArAvailable(viewer, false);
+
+    expect((await screen.findByRole("status")).textContent).toContain(
+      "AR não está disponível neste aparelho. Você ainda pode girar o prato em 3D.",
+    );
+    expect(viewer).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: "Abrir na câmera" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it("returns to the 3D preview when the native AR experience is cancelled", async () => {
+    render(
+      <PublicDishViewer
+        modelUrl="https://cdn.example.com/dish.glb"
+        dishName="Prato"
+        onFailure={vi.fn()}
+      />,
+    );
+    const viewer = getViewer();
+    Object.defineProperty(viewer, "activateAR", { configurable: true, value: vi.fn() });
+    setArAvailable(viewer, true);
+    fireEvent.click(await screen.findByRole("button", { name: "Abrir na câmera" }));
+    await screen.findByText("Abrindo a experiência de AR…");
+
+    viewer.dispatchEvent(new CustomEvent("ar-status", { detail: { status: "not-presenting" } }));
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toContain("Experiência encerrada."),
+    );
+    expect(viewer.isConnected).toBe(true);
+  });
+
+  it("routes model load failures to the public 2D fallback handler", async () => {
+    const onFailure = vi.fn();
+    render(
+      <PublicDishViewer
+        modelUrl="https://cdn.example.com/missing.glb"
+        dishName="Prato"
+        onFailure={onFailure}
+      />,
+    );
+
+    getViewer().dispatchEvent(new Event("error"));
+    await waitFor(() => expect(onFailure).toHaveBeenCalledOnce());
+    expect(onFailure.mock.calls[0]?.[0].category).toBe("network_error");
+  });
+});

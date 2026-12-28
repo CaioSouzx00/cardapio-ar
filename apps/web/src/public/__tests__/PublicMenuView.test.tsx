@@ -1,6 +1,7 @@
 import React, { Suspense } from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+vi.mock("@google/model-viewer", () => ({}));
 import type { PublicDishDto } from "@cardapio/contracts";
 import {
   classifyViewerException,
@@ -213,7 +214,7 @@ describe("PublicMenuView 2D primary fallback, zoom dialog, and aggregated failur
     expect(document.querySelector("model-viewer")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Ver na mesa" }));
 
-    expect(await screen.findByText(/posicionar o prato na mesa/)).toBeTruthy();
+    expect(await screen.findByText(/superfície plana/)).toBeTruthy();
     expect(document.querySelector("model-viewer")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Preparando experiência de AR…" })).toBeTruthy();
     expect(screen.getByText("Prato Apenas 2D")).toBeTruthy();
@@ -290,127 +291,45 @@ describe("PublicMenuView 2D primary fallback, zoom dialog, and aggregated failur
     },
   );
 
-  it.each([
-    {
-      scenario: "missing model (HTTP 404)",
-      expectedCategory: "model_missing",
-      expectedCopy: "A visualização interativa deste prato não está disponível no momento",
-      permanent: true,
-      respondModel: () => new Response("Not Found", { status: 404 }),
-    },
-    {
-      scenario: "corrupted GLB payload",
-      expectedCategory: "model_corrupt",
-      expectedCopy: "Não foi possível abrir a visualização interativa deste prato",
-      permanent: true,
-      respondModel: () =>
-        new Response(buildGlbBytes({ asset: { version: "2.0" } }, { truncateBytes: 6 }), {
-          status: 200,
-          headers: { "Content-Type": "model/gltf-binary" },
-        }),
-    },
-    {
-      scenario: "unsupported 3D format",
-      expectedCategory: "unsupported_format",
-      expectedCopy: "Este formato de visualização não é compatível com seu aparelho",
-      permanent: true,
-      respondModel: () =>
-        new Response(
-          buildGlbBytes({
-            asset: { version: "2.0" },
-            extensionsRequired: ["KHR_draco_mesh_compression"],
-          }),
-          { status: 200, headers: { "Content-Type": "model/gltf-binary" } },
-        ),
-    },
-    {
-      scenario: "permission denied (HTTP 403)",
-      expectedCategory: "permission_denied",
-      expectedCopy: "A permissão necessária para abrir a visualização foi negada",
-      permanent: false,
-      respondModel: () => new Response(null, { status: 403 }),
-    },
-    {
-      scenario: "insufficient memory while reading buffer",
-      expectedCategory: "out_of_memory",
-      expectedCopy: "Memória insuficiente no aparelho para a visualização interativa",
-      permanent: false,
-      respondModel: () => {
-        const res = new Response(new Uint8Array([1, 2, 3]), { status: 200 });
-        vi.spyOn(res, "arrayBuffer").mockRejectedValue(
-          new RangeError("Array buffer allocation failed"),
-        );
-        return res;
-      },
-    },
-  ])(
-    "handles $scenario without leaking technical details, offers immediate 2D return, logs telemetry, and keeps other dishes accessible",
-    async ({ expectedCategory, expectedCopy, permanent, respondModel }) => {
-      const dishes = makeSampleDishes();
-      const recordedCategories: string[] = [];
-
-      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-        const url = getRequestUrl(input);
-        if (url.includes("/viewer-fallback")) {
-          const raw =
-            typeof init?.body === "string"
-              ? init.body
-              : input instanceof Request
-                ? await input.clone().text()
-                : "{}";
-          const parsed = JSON.parse(raw) as { category?: string };
-          if (parsed.category) recordedCategories.push(parsed.category);
-          return new Response(null, { status: 204 });
-        }
-        if (url.includes("/models/")) {
-          return respondModel();
-        }
-        return new Response(
-          JSON.stringify({
-            restaurantName: "Restaurante Piloto",
-            tableName: "04",
-            dishes,
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
-      });
-
-      render(<PublicMenuView token={TOKEN} />);
-      await waitFor(() => expect(screen.getByText("Prato com 3D")).toBeTruthy());
-
-      fireEvent.click(screen.getByRole("button", { name: "Ver na mesa" }));
-
-      const fallbackRegion = await screen.findByRole("region", {
-        name: "Visualização 2D de Prato com 3D",
-      });
-      const alertText = within(fallbackRegion).getByRole("alert").textContent ?? "";
-      expect(alertText).toContain(expectedCopy);
-      // Must never leak technical terms or raw exception details to customer
-      expect(alertText).not.toMatch(/GLB|WebGL|404|403|RangeError|KHR_draco|allocation/i);
-
-      await waitFor(() => {
-        const seen = [...recordedCategories, ...parseFallbackPostCategories(fetchSpy.mock.calls)];
-        expect(seen).toContain(expectedCategory);
-      });
-
-      // Immediate return to 2D closes the failed panel and keeps photo/name/price intact
-      fireEvent.click(
-        within(fallbackRegion).getByRole("button", { name: "Voltar para visualização 2D" }),
+  it("returns a model load error to 2D and keeps other dishes available", async () => {
+    const dishes = makeSampleDishes();
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = getRequestUrl(input);
+      if (url.includes("/viewer-fallback")) return new Response(null, { status: 204 });
+      if (url.includes("/models/")) return new Response(null, { status: 404 });
+      return new Response(
+        JSON.stringify({ restaurantName: "Restaurante Piloto", tableName: "04", dishes }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
       );
-      expect(screen.queryByRole("region", { name: "Visualização 2D de Prato com 3D" })).toBeNull();
+    });
 
-      const view3dAfterClose = screen.getByRole("button", {
-        name: permanent ? "Ver em 3D" : "Ver na mesa",
-      }) as HTMLButtonElement;
-      expect(view3dAfterClose.disabled).toBe(permanent);
+    render(<PublicMenuView token={TOKEN} />);
+    await waitFor(() => expect(screen.getByText("Prato com 3D")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Ver na mesa" }));
 
-      // Navigating and inspecting another dish still works completely uninterrupted
-      fireEvent.click(screen.getByRole("button", { name: "Ampliar foto de Prato Apenas 2D" }));
-      const otherDishDialog = screen.getByRole("dialog");
-      expect(within(otherDishDialog).getByText("Prato Apenas 2D")).toBeTruthy();
-      expect(within(otherDishDialog).getByText(/38,00/)).toBeTruthy();
-    },
-  );
+    const viewer = await waitFor(() => {
+      const element = document.querySelector("model-viewer");
+      if (!element) throw new Error("model-viewer was not mounted");
+      return element;
+    });
+    viewer.dispatchEvent(new Event("error"));
+
+    const fallbackRegion = await screen.findByRole("region", {
+      name: "Visualização 2D de Prato com 3D",
+    });
+    const alertText = within(fallbackRegion).getByRole("alert").textContent ?? "";
+    expect(alertText).toContain("Não foi possível carregar");
+    expect(alertText).not.toMatch(/GLB|WebGL|404|RangeError/i);
+    await waitFor(() =>
+      expect(parseFallbackPostCategories(fetchSpy.mock.calls)).toContain("network_error"),
+    );
+
+    fireEvent.click(
+      within(fallbackRegion).getByRole("button", { name: "Voltar para visualização 2D" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Ampliar foto de Prato Apenas 2D" }));
+    expect(within(screen.getByRole("dialog")).getByText("Prato Apenas 2D")).toBeTruthy();
+  });
 
   it("handles offline runtime failure after menu load and flushes queued fallback telemetry when connection returns", async () => {
     const dishes = makeSampleDishes();
@@ -451,6 +370,12 @@ describe("PublicMenuView 2D primary fallback, zoom dialog, and aggregated failur
     // Customer loses connectivity inside restaurant before tapping 3D
     setNavigatorEnvironment({ onLine: false, webglSupported: true });
     fireEvent.click(screen.getByRole("button", { name: "Ver na mesa" }));
+    const viewer = await waitFor(() => {
+      const element = document.querySelector("model-viewer");
+      if (!element) throw new Error("model-viewer was not mounted");
+      return element;
+    });
+    viewer.dispatchEvent(new Event("error"));
 
     const fallbackRegion = await screen.findByRole("region", {
       name: "Visualização 2D de Prato com 3D",
