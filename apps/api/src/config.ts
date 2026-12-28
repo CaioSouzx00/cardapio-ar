@@ -6,11 +6,9 @@ import { encryptionKeyFromEnv } from "./modules/auth/application/totp.js";
 const DEFAULT_PUBLIC_APP_ORIGIN = "http://localhost:5173";
 
 const apiEnvSchema = z.object({
-  DATABASE_URL: z
-    .string({ required_error: "DATABASE_URL is required" })
-    .min(1, "DATABASE_URL is required"),
+  DATABASE_URL: z.string({ error: "DATABASE_URL is required" }).min(1, "DATABASE_URL is required"),
   PILOT_RESTAURANT_ID: z
-    .string({ required_error: "PILOT_RESTAURANT_ID is required" })
+    .string({ error: "PILOT_RESTAURANT_ID is required" })
     .min(1, "PILOT_RESTAURANT_ID is required"),
   AUTH_ENCRYPTION_KEY: z.string().optional(),
   PUBLIC_APP_ORIGIN: z.string().optional(),
