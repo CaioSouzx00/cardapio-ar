@@ -42,7 +42,7 @@ import {
   PythonPhotogrammetryProcessor,
   resolveDefaultGlbToolsCommand,
   resolveDefaultPythonExecutable,
-} from "../infrastructure/python-photogrammetry-processor.js";
+} from "../infrastructure/photogrammetry/python-photogrammetry-processor.js";
 
 const execFileAsync = promisify(execFile);
 

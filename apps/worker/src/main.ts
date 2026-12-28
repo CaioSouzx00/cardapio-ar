@@ -25,7 +25,7 @@ import {
   PythonPhotogrammetryProcessor,
   resolveDefaultGlbToolsCommand,
   resolveDefaultPythonExecutable,
-} from "./infrastructure/python-photogrammetry-processor.js";
+} from "./infrastructure/photogrammetry/python-photogrammetry-processor.js";
 
 dotenv.config({ path: fileURLToPath(new URL("../../../.env", import.meta.url)) });
 

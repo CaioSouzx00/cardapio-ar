@@ -15,7 +15,7 @@ import {
   type PipelineConfigSnapshot,
   type PythonWorkerOutputManifest,
 } from "@cardapio/contracts";
-import { sanitizeFailureReason } from "../application/backoff.js";
+import { sanitizeFailureReason } from "../../application/backoff.js";
 import {
   PermanentProcessingError,
   TransientProcessingError,
@@ -24,7 +24,7 @@ import {
   type CaptureProgressUpdate,
   type ClaimedCaptureJob,
   type CompletedModelArtifact,
-} from "../domain/capture-job.js";
+} from "../../domain/capture-job.js";
 
 const SAFE_MODEL_KEY_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.glb$/;
 const MAX_STDIO_CHARS = 256 * 1024;
