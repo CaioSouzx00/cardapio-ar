@@ -89,7 +89,8 @@ function buildCaptureTestApp(options?: { failQueueDispatch?: boolean }) {
       auth: new InMemoryAuthRepo(testPasswordHash),
       dishes: dishRepository,
       tables: tableRepository,
-      captures: captureRepository,
+      captureRead: captureRepository,
+      captureWrite: captureRepository,
       modelPublication: modelPublicationRepository,
     },
     storage: {

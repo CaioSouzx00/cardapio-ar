@@ -1,7 +1,7 @@
 import type { DishCategory, DishInput } from "@cardapio/contracts";
 import type { DishRepository } from "../domain/dish.js";
 import { normalizeDishInput } from "../domain/dish.js";
-import type { MenuCacheInvalidator } from "../../models/domain/model-publication.js";
+import type { MenuCacheInvalidator } from "../../../shared/cache/menu-cache.js";
 
 export class DishUseCases {
   constructor(

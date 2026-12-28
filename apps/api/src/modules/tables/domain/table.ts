@@ -26,6 +26,18 @@ export type PublicMenuModelAsset = {
   byteSize: number;
 };
 
+export type PublicMenuPayload = {
+  restaurantName: string;
+  tableName: string;
+  dishes: PublicDishDto[];
+};
+
+export interface PublicMenuCachePort {
+  get(token: string): PublicMenuResolution | null;
+  set(token: string, resolution: PublicMenuResolution): void;
+  invalidateRestaurantMenu(restaurantId: string): Promise<void>;
+}
+
 export interface TableRepository {
   list(restaurantId: string): Promise<DiningTable[]>;
   create(restaurantId: string, name: string, token: string): Promise<DiningTable>;

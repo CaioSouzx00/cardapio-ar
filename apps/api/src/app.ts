@@ -3,16 +3,19 @@ import { Hono } from "hono";
 import type { AuthRepository } from "./modules/auth/domain/auth.js";
 import type {
   CaptureOutboxDispatcher,
-  CaptureRepository,
+  CaptureReadRepository,
+  CaptureWriteRepository,
   ModelArtifactStorage,
   PhotoStorage,
 } from "./modules/captures/domain/capture.js";
 import type { DishRepository } from "./modules/dishes/domain/dish.js";
 import type { ModelPublicationRepository } from "./modules/models/domain/model-publication.js";
 import type { TableRepository } from "./modules/tables/domain/table.js";
+import { CaptureReadUseCases } from "./modules/captures/application/capture-read-use-cases.js";
 import { CaptureUseCases } from "./modules/captures/application/captures.js";
 import { DishUseCases } from "./modules/dishes/application/dishes.js";
 import { ModelPublicationUseCases } from "./modules/models/application/model-publication.js";
+import { TableUseCases } from "./modules/tables/application/tables.js";
 import type { PublicMenuCache } from "./shared/cache/public-menu-cache.js";
 import { resolveSessionCookieName } from "./modules/auth/application/session-policy.js";
 import { createRequireSession } from "./modules/auth/http/require-session.js";
@@ -49,7 +52,8 @@ export type AppDependencies = {
     auth: AuthRepository;
     dishes: DishRepository;
     tables: TableRepository;
-    captures: CaptureRepository;
+    captureRead: CaptureReadRepository;
+    captureWrite: CaptureWriteRepository;
     modelPublication: ModelPublicationRepository;
   };
   storage: {
@@ -85,11 +89,21 @@ export function createApp(deps: AppDependencies) {
   });
 
   const dishes = new DishUseCases(deps.repositories.dishes, deps.publicMenuCache);
-  const captures = new CaptureUseCases(
-    deps.repositories.captures,
+  const tables = new TableUseCases(
+    deps.repositories.tables,
+    deps.publicMenuCache,
+    deps.storage.models,
+  );
+  const captureRead = new CaptureReadUseCases(
+    deps.repositories.captureRead,
+    deps.storage.photos,
+    deps.storage.models,
+  );
+  const captureWrite = new CaptureUseCases(
+    deps.repositories.captureRead,
+    deps.repositories.captureWrite,
     deps.storage.photos,
     deps.outboxDispatcher,
-    deps.storage.models,
     deps.logger,
   );
   const modelPublication = new ModelPublicationUseCases(
@@ -113,17 +127,9 @@ export function createApp(deps: AppDependencies) {
     requireSession,
     deps.logger,
   );
-  const tableRoutes = createTableRoutes(
-    deps.repositories.tables,
-    deps.config.publicAppOrigin,
-    requireSession,
-    {
-      menuCache: deps.publicMenuCache,
-      modelStorage: deps.storage.models,
-    },
-  );
+  const tableRoutes = createTableRoutes(tables, deps.config.publicAppOrigin, requireSession);
   const dishRoutes = createDishRoutes(dishes, requireSession);
-  const captureRoutes = createCaptureRoutes(captures, requireSession, deps.logger);
+  const captureRoutes = createCaptureRoutes(captureRead, captureWrite, requireSession, deps.logger);
   const modelRoutes = createModelRoutes(modelPublication, requireSession);
 
   return app

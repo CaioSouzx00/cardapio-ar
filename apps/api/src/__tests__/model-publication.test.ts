@@ -812,7 +812,8 @@ async function seedSubmittedCaptureWithArtifacts() {
       auth: authRepo,
       dishes: store.asDishRepository(),
       tables: store.asTableRepository(),
-      captures: captureRepo,
+      captureRead: captureRepo,
+      captureWrite: captureRepo,
       modelPublication: store,
     },
     storage: {

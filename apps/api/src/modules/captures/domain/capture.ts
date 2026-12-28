@@ -199,7 +199,7 @@ export type ReprocessCaptureResult =
   | { kind: "not_submitted" }
   | { kind: "in_progress" };
 
-export interface CaptureRepository {
+export interface CaptureReadRepository {
   dishExists(restaurantId: string, dishId: string): Promise<boolean>;
   listByDish(restaurantId: string, dishId: string): Promise<DishCapture[]>;
   listDishProcessingStatuses(restaurantId: string): Promise<DishProcessingStatus[]>;
@@ -218,6 +218,15 @@ export interface CaptureRepository {
     dishId: string,
     captureId: string,
   ): Promise<CaptureModelArtifact | null>;
+  findPhoto(
+    restaurantId: string,
+    dishId: string,
+    captureId: string,
+    photoId: string,
+  ): Promise<DishCapturePhoto | null>;
+}
+
+export interface CaptureWriteRepository {
   createOrResumeDraft(
     restaurantId: string,
     dishId: string,
@@ -240,12 +249,6 @@ export interface CaptureRepository {
     dishId: string,
     captureId: string,
   ): Promise<ReprocessCaptureResult>;
-  findPhoto(
-    restaurantId: string,
-    dishId: string,
-    captureId: string,
-    photoId: string,
-  ): Promise<DishCapturePhoto | null>;
 }
 
 export interface CaptureOutboxDispatcher {

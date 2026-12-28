@@ -4,9 +4,7 @@ import {
   type CaptureModelArtifactDto,
   type CaptureProcessingJobDto,
   type CaptureSessionDto,
-  type DishModelOverviewDto,
   type DishProcessingStatusDto,
-  type ModelAuditEntryDto,
 } from "@cardapio/contracts";
 import type {
   CaptureModelArtifact,
@@ -14,7 +12,6 @@ import type {
   DishCapture,
   DishProcessingStatus,
 } from "../domain/capture.js";
-import type { DishModelOverview, ModelAuditEntry } from "../../models/domain/model-publication.js";
 
 export function toCaptureModelArtifactDto(artifact: CaptureModelArtifact): CaptureModelArtifactDto {
   return {
@@ -48,32 +45,6 @@ export function toCaptureModelArtifactDto(artifact: CaptureModelArtifact): Captu
     requestedNextAction: artifact.requestedNextAction,
     downloadUrl: `/api/admin/dishes/${encodeURIComponent(artifact.dishId)}/models/${encodeURIComponent(artifact.id)}`,
     createdAt: artifact.createdAt.toISOString(),
-  };
-}
-
-export function toModelAuditEntryDto(entry: ModelAuditEntry): ModelAuditEntryDto {
-  return {
-    id: entry.id,
-    dishId: entry.dishId,
-    artifactId: entry.artifactId,
-    artifactVersion: entry.artifactVersion,
-    previousArtifactId: entry.previousArtifactId,
-    previousArtifactVersion: entry.previousArtifactVersion,
-    action: entry.action,
-    actorUserId: entry.actorUserId,
-    actorEmail: entry.actorEmail,
-    reason: entry.reason,
-    createdAt: entry.createdAt.toISOString(),
-  };
-}
-
-export function toDishModelOverviewDto(overview: DishModelOverview): DishModelOverviewDto {
-  return {
-    dishId: overview.dishId,
-    publishedArtifactId: overview.publishedArtifactId,
-    publishedArtifactVersion: overview.publishedArtifactVersion,
-    artifacts: overview.artifacts.map(toCaptureModelArtifactDto),
-    auditLogs: overview.auditLogs.map(toModelAuditEntryDto),
   };
 }
 

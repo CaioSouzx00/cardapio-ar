@@ -3,11 +3,11 @@ import type {
   CaptureModelArtifact,
   CaptureOutboxDispatcher,
   ModelArtifactStorage,
-} from "../../captures/domain/capture.js";
+} from "../../captures/index.js";
+import type { MenuCacheInvalidator } from "../../../shared/cache/menu-cache.js";
 import {
   ModelPublicationDomainError,
   type DishModelOverview,
-  type MenuCacheInvalidator,
   type ModelPublicationRepository,
   type PublishModelOutcome,
   type RejectModelOutcome,

@@ -1,11 +1,12 @@
 import { Hono } from "hono";
-import type { Context, MiddlewareHandler } from "hono";
+import type { MiddlewareHandler } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { rejectModelRequestSchema, uuidParamSchema } from "@cardapio/contracts";
+import { rejectModelRequestSchema } from "@cardapio/contracts";
 import type { ModelPublicationUseCases } from "../application/model-publication.js";
 import type { ModelPublicationDomainError } from "../domain/model-publication.js";
-import { toDishModelOverviewDto } from "../../captures/http/capture-mapper.js";
+import { toDishModelOverviewDto } from "./model-mapper.js";
 import { parseJsonSafely, type AppEnvironment } from "../../../shared/http/http-guards.js";
+import { parseUuidParam } from "../../../shared/http/parse-params.js";
 
 export const MODEL_PUBLICATION_ERROR_STATUS = {
   dish_or_model_not_found: 404,
@@ -13,18 +14,13 @@ export const MODEL_PUBLICATION_ERROR_STATUS = {
   processing_in_progress: 409,
 } as const satisfies Record<ModelPublicationDomainError["code"], ContentfulStatusCode>;
 
-function parseUuid(c: Context<AppEnvironment>, name: string): string | null {
-  const parsed = uuidParamSchema.safeParse(c.req.param(name));
-  return parsed.success ? parsed.data : null;
-}
-
 export function createModelRoutes(
   modelPublication: ModelPublicationUseCases,
   requireSession: MiddlewareHandler<AppEnvironment>,
 ) {
   return new Hono<AppEnvironment>()
     .get("/admin/dishes/:id/models", requireSession, async (c) => {
-      const dishId = parseUuid(c, "id");
+      const dishId = parseUuidParam(c, "id");
       if (!dishId) return c.json({ error: "invalid_request" }, 400);
 
       const overview = await modelPublication.getDishModels(c.get("session").restaurantId, dishId);
@@ -33,7 +29,7 @@ export function createModelRoutes(
         : c.json({ error: "not_found" }, 404);
     })
     .post("/admin/dishes/:id/models/unpublish", requireSession, async (c) => {
-      const dishId = parseUuid(c, "id");
+      const dishId = parseUuidParam(c, "id");
       if (!dishId) return c.json({ error: "invalid_request" }, 400);
 
       const session = c.get("session");
@@ -45,8 +41,8 @@ export function createModelRoutes(
       return c.json(toDishModelOverviewDto(outcome.overview));
     })
     .get("/admin/dishes/:id/models/:artifactId", requireSession, async (c) => {
-      const dishId = parseUuid(c, "id");
-      const artifactId = parseUuid(c, "artifactId");
+      const dishId = parseUuidParam(c, "id");
+      const artifactId = parseUuidParam(c, "artifactId");
       if (!dishId || !artifactId) return c.json({ error: "invalid_request" }, 400);
 
       const found = await modelPublication.readModelArtifactContent(
@@ -68,8 +64,8 @@ export function createModelRoutes(
       );
     })
     .post("/admin/dishes/:id/models/:artifactId/publish", requireSession, async (c) => {
-      const dishId = parseUuid(c, "id");
-      const artifactId = parseUuid(c, "artifactId");
+      const dishId = parseUuidParam(c, "id");
+      const artifactId = parseUuidParam(c, "artifactId");
       if (!dishId || !artifactId) return c.json({ error: "invalid_request" }, 400);
 
       const session = c.get("session");
@@ -82,8 +78,8 @@ export function createModelRoutes(
       return c.json(toDishModelOverviewDto(outcome.overview));
     })
     .post("/admin/dishes/:id/models/:artifactId/reject", requireSession, async (c) => {
-      const dishId = parseUuid(c, "id");
-      const artifactId = parseUuid(c, "artifactId");
+      const dishId = parseUuidParam(c, "id");
+      const artifactId = parseUuidParam(c, "artifactId");
       if (!dishId || !artifactId) return c.json({ error: "invalid_request" }, 400);
 
       const rawBody = await parseJsonSafely(await c.req.text());

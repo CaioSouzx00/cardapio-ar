@@ -4,7 +4,8 @@ import type {
   CaptureOutboxDispatcher,
   CaptureOutboxEvent,
   CaptureProcessingJob,
-  CaptureRepository,
+  CaptureReadRepository,
+  CaptureWriteRepository,
   DeletePhotoResult,
   DishCapture,
   DishCapturePhoto,
@@ -207,7 +208,7 @@ export class InMemoryAuthRepo implements AuthRepository {
   }
 }
 
-export class InMemoryCaptureRepo implements CaptureRepository {
+export class InMemoryCaptureRepo implements CaptureReadRepository, CaptureWriteRepository {
   dishes = new Map<string, string>([
     [DISH_A, RESTAURANT_A],
     [DISH_B, RESTAURANT_B],

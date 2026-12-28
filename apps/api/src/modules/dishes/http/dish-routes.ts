@@ -5,6 +5,7 @@ import { dishInputSchema, dishListQuerySchema } from "@cardapio/contracts";
 import type { DishUseCases } from "../application/dishes.js";
 import type { Dish, DishConflictError } from "../domain/dish.js";
 import type { AppEnvironment } from "../../../shared/http/http-guards.js";
+import { parseUuidParam } from "../../../shared/http/parse-params.js";
 
 export const DISH_ERROR_STATUS = {
   dish_conflict: 409,
@@ -47,8 +48,8 @@ export function createDishRoutes(
       return c.json(result.map(toDishDto));
     })
     .get("/admin/dishes/:id", requireSession, async (c) => {
-      const id = c.req.param("id");
-      if (!id) return c.json({ error: "not_found" }, 404);
+      const id = parseUuidParam(c, "id");
+      if (!id) return c.json({ error: "invalid_request" }, 400);
       const dish = await dishes.get(c.get("session").restaurantId, id);
       return dish ? c.json(toDishDto(dish)) : c.json({ error: "not_found" }, 404);
     })
@@ -63,8 +64,8 @@ export function createDishRoutes(
       return c.json(toDishDto(dish), 201);
     })
     .put("/admin/dishes/:id", requireSession, async (c) => {
-      const id = c.req.param("id");
-      if (!id) return c.json({ error: "not_found" }, 404);
+      const id = parseUuidParam(c, "id");
+      if (!id) return c.json({ error: "invalid_request" }, 400);
       const parsed = dishInputSchema.safeParse(await c.req.json().catch(() => null));
       if (!parsed.success)
         return c.json(
@@ -75,8 +76,8 @@ export function createDishRoutes(
       return dish ? c.json(toDishDto(dish)) : c.json({ error: "not_found" }, 404);
     })
     .delete("/admin/dishes/:id", requireSession, async (c) => {
-      const id = c.req.param("id");
-      if (!id) return c.json({ error: "not_found" }, 404);
+      const id = parseUuidParam(c, "id");
+      if (!id) return c.json({ error: "invalid_request" }, 400);
       const result = await dishes.deactivate(c.get("session").restaurantId, id);
       return result === "not_found" ? c.json({ error: "not_found" }, 404) : c.body(null, 204);
     });

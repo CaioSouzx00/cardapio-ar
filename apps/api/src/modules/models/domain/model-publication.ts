@@ -4,7 +4,7 @@ import type {
   ModelValidationReport,
 } from "@cardapio/contracts";
 import { DomainError } from "../../../shared/errors/domain-error.js";
-import type { CaptureModelArtifact, CaptureOutboxEvent } from "../../captures/domain/capture.js";
+import type { CaptureModelArtifact, CaptureOutboxEvent } from "../../captures/index.js";
 
 export type ModelAuditEntry = {
   id: string;
@@ -84,10 +84,6 @@ export interface ModelPublicationRepository {
     reason: string;
     nextAction: ModelRejectionNextAction;
   }): Promise<RejectModelOutcome>;
-}
-
-export interface MenuCacheInvalidator {
-  invalidateRestaurantMenu(restaurantId: string): Promise<void>;
 }
 
 export type ModelPublicationDomainErrorCode =

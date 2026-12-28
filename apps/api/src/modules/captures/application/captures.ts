@@ -1,50 +1,98 @@
 import { randomUUID } from "node:crypto";
 import {
   CAPTURE_PROTOCOL_RULES,
-  evaluateCaptureProtocol,
   parseCaptureSlotKey,
   type CapturePhotoMetadataInput,
   type CaptureValidationResult,
 } from "@cardapio/contracts";
 import {
   CaptureDomainError,
-  type CaptureModelArtifact,
   type CaptureOutboxDispatcher,
-  type CaptureProcessingJob,
-  type CaptureRepository,
+  type CaptureOutboxEvent,
+  type CaptureReadRepository,
+  type CaptureWriteRepository,
   type DishCapture,
-  type DishCapturePhoto,
-  type DishProcessingStatus,
-  type ModelArtifactStorage,
   type PhotoStorage,
 } from "../domain/capture.js";
 import type { Logger } from "../../../shared/logging/logger.js";
 import { sanitizeAndInspectCaptureImage } from "./image-sanitizer.js";
 
+type FailureResult =
+  | { kind: "not_found" }
+  | { kind: "locked" }
+  | { kind: "limit_exceeded" }
+  | { kind: "incomplete"; validation: CaptureValidationResult }
+  | { kind: "not_submitted" }
+  | { kind: "in_progress" };
+
 export class CaptureUseCases {
   constructor(
-    private readonly repository: CaptureRepository,
+    private readonly readRepository: CaptureReadRepository,
+    private readonly writeRepository: CaptureWriteRepository,
     private readonly storage: PhotoStorage,
     private readonly outboxDispatcher: CaptureOutboxDispatcher | null,
-    private readonly modelStorage: ModelArtifactStorage,
     private readonly logger: Logger,
   ) {}
 
-  async listByDish(restaurantId: string, dishId: string): Promise<DishCapture[] | null> {
-    const exists = await this.repository.dishExists(restaurantId, dishId);
-    if (!exists) return null;
-    return this.repository.listByDish(restaurantId, dishId);
+  private toDomainError(
+    failure: FailureResult,
+    options?: { notFoundMessage?: string; lockedMessage?: string },
+  ): CaptureDomainError {
+    switch (failure.kind) {
+      case "not_found":
+        return new CaptureDomainError(
+          "capture_not_found",
+          options?.notFoundMessage ?? "Capture session not found",
+        );
+      case "locked":
+        return new CaptureDomainError(
+          "capture_locked",
+          options?.lockedMessage ?? "Submitted capture cannot be modified",
+        );
+      case "limit_exceeded":
+        return new CaptureDomainError("slot_limit_exceeded", "Maximum photos per capture reached");
+      case "incomplete":
+        return new CaptureDomainError(
+          "capture_incomplete",
+          "Capture set does not satisfy minimum protocol requirements",
+          failure.validation,
+        );
+      case "not_submitted":
+        return new CaptureDomainError(
+          "capture_not_submitted",
+          "Capture must be submitted before reprocessing",
+        );
+      case "in_progress":
+        return new CaptureDomainError(
+          "processing_in_progress",
+          "Capture processing is already queued or running",
+        );
+    }
   }
 
-  async listDishProcessingStatuses(restaurantId: string): Promise<DishProcessingStatus[]> {
-    return this.repository.listDishProcessingStatuses(restaurantId);
-  }
-
-  async getDishProcessingStatus(
-    restaurantId: string,
-    dishId: string,
-  ): Promise<DishProcessingStatus | null> {
-    return this.repository.findDishProcessingStatus(restaurantId, dishId);
+  private async dispatchOutboxSafely(
+    event: CaptureOutboxEvent | null,
+    logContext: {
+      eventName: "capture.outbox_dispatch_deferred" | "capture.reprocess_dispatch_deferred";
+      restaurantId: string;
+      dishId: string;
+      captureId: string;
+      jobId: string | null;
+    },
+  ): Promise<void> {
+    if (!event || !this.outboxDispatcher) return;
+    try {
+      await this.outboxDispatcher.dispatchPendingEvent(event);
+    } catch (error) {
+      // Outbox row remains pending in PostgreSQL for the worker relay to recover safely.
+      this.logger.warn(logContext.eventName, {
+        restaurantId: logContext.restaurantId,
+        dishId: logContext.dishId,
+        captureId: logContext.captureId,
+        jobId: logContext.jobId,
+        errorType: error instanceof Error ? error.name : "UnknownError",
+      });
+    }
   }
 
   async createOrResumeDraft(
@@ -52,7 +100,7 @@ export class CaptureUseCases {
     dishId: string,
     userId: string,
   ): Promise<DishCapture> {
-    const capture = await this.repository.createOrResumeDraft(restaurantId, dishId, userId);
+    const capture = await this.writeRepository.createOrResumeDraft(restaurantId, dishId, userId);
     if (!capture) {
       throw new CaptureDomainError("dish_not_found", "Dish not found for restaurant");
     }
@@ -76,21 +124,21 @@ export class CaptureUseCases {
       throw new CaptureDomainError("slot_mismatch", "Slot key does not match photo metadata");
     }
 
-    const existing = await this.repository.findById(
+    const existing = await this.readRepository.findById(
       input.restaurantId,
       input.dishId,
       input.captureId,
     );
     if (!existing) {
-      throw new CaptureDomainError("capture_not_found", "Capture session not found");
+      throw this.toDomainError({ kind: "not_found" });
     }
     if (existing.status !== "draft") {
-      throw new CaptureDomainError("capture_locked", "Submitted capture cannot be modified");
+      throw this.toDomainError({ kind: "locked" });
     }
 
     const alreadyInSlot = existing.photos.some((photo) => photo.slotKey === input.slotKey);
     if (!alreadyInSlot && existing.photos.length >= CAPTURE_PROTOCOL_RULES.maxTotalPhotos) {
-      throw new CaptureDomainError("slot_limit_exceeded", "Maximum photos per capture reached");
+      throw this.toDomainError({ kind: "limit_exceeded" });
     }
 
     const sanitized = sanitizeAndInspectCaptureImage(input.imageBuffer);
@@ -99,7 +147,7 @@ export class CaptureUseCases {
 
     let result;
     try {
-      result = await this.repository.upsertDraftPhoto({
+      result = await this.writeRepository.upsertDraftPhoto({
         restaurantId: input.restaurantId,
         dishId: input.dishId,
         captureId: input.captureId,
@@ -125,11 +173,7 @@ export class CaptureUseCases {
 
     if (result.kind !== "saved") {
       await this.storage.remove(storageKey).catch(() => undefined);
-      if (result.kind === "not_found")
-        throw new CaptureDomainError("capture_not_found", "Capture session not found");
-      if (result.kind === "locked")
-        throw new CaptureDomainError("capture_locked", "Submitted capture cannot be modified");
-      throw new CaptureDomainError("slot_limit_exceeded", "Maximum photos per capture reached");
+      throw this.toDomainError(result);
     }
 
     if (result.replacedStorageKey && result.replacedStorageKey !== storageKey) {
@@ -145,12 +189,16 @@ export class CaptureUseCases {
     captureId: string,
     slotKey: string,
   ): Promise<DishCapture> {
-    const result = await this.repository.deleteDraftPhoto(restaurantId, dishId, captureId, slotKey);
-    if (result.kind === "not_found") {
-      throw new CaptureDomainError("capture_not_found", "Capture photo or session not found");
-    }
-    if (result.kind === "locked") {
-      throw new CaptureDomainError("capture_locked", "Submitted capture cannot be modified");
+    const result = await this.writeRepository.deleteDraftPhoto(
+      restaurantId,
+      dishId,
+      captureId,
+      slotKey,
+    );
+    if (result.kind !== "deleted") {
+      throw this.toDomainError(result, {
+        notFoundMessage: "Capture photo or session not found",
+      });
     }
     await this.storage.remove(result.deletedStorageKey).catch(() => undefined);
     return result.capture;
@@ -161,45 +209,22 @@ export class CaptureUseCases {
     dishId: string,
     captureId: string,
   ): Promise<DishCapture> {
-    const result = await this.repository.submitCapture(restaurantId, dishId, captureId);
-    if (result.kind === "not_found") {
-      throw new CaptureDomainError("capture_not_found", "Capture session not found");
-    }
-    if (result.kind === "locked") {
-      throw new CaptureDomainError("capture_locked", "Archived capture cannot be submitted");
-    }
-    if (result.kind === "incomplete") {
-      throw new CaptureDomainError(
-        "capture_incomplete",
-        "Capture set does not satisfy minimum protocol requirements",
-        result.validation,
-      );
+    const result = await this.writeRepository.submitCapture(restaurantId, dishId, captureId);
+    if (result.kind !== "submitted") {
+      throw this.toDomainError(result, {
+        lockedMessage: "Archived capture cannot be submitted",
+      });
     }
 
-    if (result.outboxEvent && this.outboxDispatcher) {
-      try {
-        await this.outboxDispatcher.dispatchPendingEvent(result.outboxEvent);
-      } catch (error) {
-        // Outbox row remains pending in PostgreSQL for the worker relay to recover safely.
-        this.logger.warn("capture.outbox_dispatch_deferred", {
-          restaurantId,
-          dishId,
-          captureId,
-          jobId: result.capture.processingJob?.id ?? null,
-          errorType: error instanceof Error ? error.name : "UnknownError",
-        });
-      }
-    }
+    await this.dispatchOutboxSafely(result.outboxEvent, {
+      eventName: "capture.outbox_dispatch_deferred",
+      restaurantId,
+      dishId,
+      captureId,
+      jobId: result.capture.processingJob?.id ?? null,
+    });
 
     return result.capture;
-  }
-
-  async getProcessingJob(
-    restaurantId: string,
-    dishId: string,
-    captureId: string,
-  ): Promise<CaptureProcessingJob | null> {
-    return this.repository.findProcessingJob(restaurantId, dishId, captureId);
   }
 
   async reprocessCapture(
@@ -207,73 +232,19 @@ export class CaptureUseCases {
     dishId: string,
     captureId: string,
   ): Promise<DishCapture> {
-    const result = await this.repository.reprocessCapture(restaurantId, dishId, captureId);
-    if (result.kind === "not_found") {
-      throw new CaptureDomainError("capture_not_found", "Capture session not found");
-    }
-    if (result.kind === "not_submitted") {
-      throw new CaptureDomainError(
-        "capture_not_submitted",
-        "Capture must be submitted before reprocessing",
-      );
-    }
-    if (result.kind === "in_progress") {
-      throw new CaptureDomainError(
-        "processing_in_progress",
-        "Capture processing is already queued or running",
-      );
+    const result = await this.writeRepository.reprocessCapture(restaurantId, dishId, captureId);
+    if (result.kind !== "requeued") {
+      throw this.toDomainError(result);
     }
 
-    if (this.outboxDispatcher) {
-      try {
-        await this.outboxDispatcher.dispatchPendingEvent(result.outboxEvent);
-      } catch (error) {
-        this.logger.warn("capture.reprocess_dispatch_deferred", {
-          restaurantId,
-          dishId,
-          captureId,
-          jobId: result.capture.processingJob?.id ?? null,
-          errorType: error instanceof Error ? error.name : "UnknownError",
-        });
-      }
-    }
+    await this.dispatchOutboxSafely(result.outboxEvent, {
+      eventName: "capture.reprocess_dispatch_deferred",
+      restaurantId,
+      dishId,
+      captureId,
+      jobId: result.capture.processingJob?.id ?? null,
+    });
 
     return result.capture;
   }
-
-  async readModelArtifactContent(
-    restaurantId: string,
-    dishId: string,
-    captureId: string,
-  ): Promise<{ artifact: CaptureModelArtifact; content: Buffer } | null> {
-    const artifact = await this.repository.findModelArtifact(restaurantId, dishId, captureId);
-    if (!artifact || artifact.validationStatus !== "passed") return null;
-    const content = await this.modelStorage.read(artifact.storageKey);
-    if (!content) return null;
-    return { artifact, content };
-  }
-
-  async readPhotoContent(
-    restaurantId: string,
-    dishId: string,
-    captureId: string,
-    photoId: string,
-  ): Promise<{ photo: DishCapturePhoto; content: Buffer } | null> {
-    const photo = await this.repository.findPhoto(restaurantId, dishId, captureId, photoId);
-    if (!photo) return null;
-    const content = await this.storage.read(photo.storageKey);
-    if (!content) return null;
-    return { photo, content };
-  }
-}
-
-export function validateCaptureForPersistence(capture: DishCapture): CaptureValidationResult {
-  return evaluateCaptureProtocol(
-    capture.photos.map((photo) => ({
-      slotKey: photo.slotKey,
-      angleGroup: photo.angleGroup,
-      width: photo.width,
-      height: photo.height,
-    })),
-  );
 }

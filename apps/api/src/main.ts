@@ -8,7 +8,8 @@ import { BullmqOutboxDispatcher } from "./modules/captures/infrastructure/bullmq
 import { LocalModelStorage } from "./modules/captures/infrastructure/local-model-storage.js";
 import { LocalPhotoStorage } from "./modules/captures/infrastructure/local-photo-storage.js";
 import { PostgresAuthRepository } from "./modules/auth/infrastructure/postgres-auth-repository.js";
-import { PostgresCaptureRepository } from "./modules/captures/infrastructure/postgres-capture-repository.js";
+import { PostgresCaptureReadRepository } from "./modules/captures/infrastructure/postgres-capture-read-repository.js";
+import { PostgresCaptureWriteRepository } from "./modules/captures/infrastructure/postgres-capture-write-repository.js";
 import { PostgresDishRepository } from "./modules/dishes/infrastructure/postgres-dish-repository.js";
 import { PostgresModelPublicationRepository } from "./modules/models/infrastructure/postgres-model-publication-repository.js";
 import { PostgresTableRepository } from "./modules/tables/infrastructure/postgres-table-repository.js";
@@ -44,7 +45,8 @@ const app = createApp({
     auth: new PostgresAuthRepository(pool),
     dishes: new PostgresDishRepository(pool),
     tables: new PostgresTableRepository(pool),
-    captures: new PostgresCaptureRepository(pool),
+    captureRead: new PostgresCaptureReadRepository(pool),
+    captureWrite: new PostgresCaptureWriteRepository(pool),
     modelPublication: new PostgresModelPublicationRepository(pool),
   },
   storage: {

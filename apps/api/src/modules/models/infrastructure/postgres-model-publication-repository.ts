@@ -9,7 +9,7 @@ import {
   type ModelAuditAction,
   type ModelRejectionNextAction,
 } from "@cardapio/contracts";
-import type { CaptureModelArtifact } from "../../captures/domain/capture.js";
+import type { CaptureModelArtifact } from "../../captures/index.js";
 import type {
   DishModelOverview,
   ModelAuditEntry,
@@ -28,7 +28,8 @@ import {
   type ModelArtifactRow,
   type OutboxRow,
   JOB_COLUMNS,
-} from "../../captures/infrastructure/capture-row-mapper.js";
+} from "../../../shared/db/capture-artifact-mapper.js";
+import { withTransaction } from "../../../shared/db/transaction.js";
 
 type DishLockRow = {
   id: string;
@@ -69,23 +70,6 @@ function mapAuditRow(row: AuditLogRow): ModelAuditEntry {
 
 export class PostgresModelPublicationRepository implements ModelPublicationRepository {
   constructor(private readonly pool: Pool) {}
-
-  private async withTransaction<T>(
-    fn: (client: PoolClient) => Promise<{ commit: boolean; value: T }>,
-  ): Promise<T> {
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
-      const outcome = await fn(client);
-      await client.query(outcome.commit ? "COMMIT" : "ROLLBACK");
-      return outcome.value;
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally {
-      client.release();
-    }
-  }
 
   private async lockDishForUpdate(
     client: PoolClient,
@@ -189,7 +173,7 @@ export class PostgresModelPublicationRepository implements ModelPublicationRepos
     artifactId: string;
     actorUserId: string;
   }): Promise<PublishModelOutcome> {
-    return this.withTransaction<PublishModelOutcome>(async (client) => {
+    return withTransaction<PublishModelOutcome>(this.pool, async (client) => {
       const dish = await this.lockDishForUpdate(client, input.restaurantId, input.dishId);
       if (!dish) return { commit: false, value: { kind: "not_found" } };
 
@@ -298,7 +282,7 @@ export class PostgresModelPublicationRepository implements ModelPublicationRepos
     dishId: string;
     actorUserId: string;
   }): Promise<UnpublishModelOutcome> {
-    return this.withTransaction<UnpublishModelOutcome>(async (client) => {
+    return withTransaction<UnpublishModelOutcome>(this.pool, async (client) => {
       const dish = await this.lockDishForUpdate(client, input.restaurantId, input.dishId);
       if (!dish) return { commit: false, value: { kind: "not_found" } };
 
@@ -348,7 +332,7 @@ export class PostgresModelPublicationRepository implements ModelPublicationRepos
     reason: string;
     nextAction: ModelRejectionNextAction;
   }): Promise<RejectModelOutcome> {
-    return this.withTransaction<RejectModelOutcome>(async (client) => {
+    return withTransaction<RejectModelOutcome>(this.pool, async (client) => {
       const dish = await this.lockDishForUpdate(client, input.restaurantId, input.dishId);
       if (!dish) return { commit: false, value: { kind: "not_found" } };
 

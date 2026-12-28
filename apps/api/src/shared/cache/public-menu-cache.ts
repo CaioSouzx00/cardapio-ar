@@ -1,5 +1,5 @@
-import type { MenuCacheInvalidator } from "../../modules/models/domain/model-publication.js";
-import type { PublicMenuResolution } from "../../modules/tables/domain/table.js";
+import type { MenuCacheInvalidator } from "./menu-cache.js";
+import type { PublicMenuResolution } from "../../modules/tables/index.js";
 
 export class PublicMenuCache implements MenuCacheInvalidator {
   private readonly byToken = new Map<string, PublicMenuResolution>();

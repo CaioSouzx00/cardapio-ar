@@ -5,12 +5,16 @@ import type {
   AuthRepository,
   AdminUser,
 } from "../modules/auth/domain/auth.js";
-import type { CaptureRepository } from "../modules/captures/domain/capture.js";
+import type {
+  CaptureReadRepository,
+  CaptureWriteRepository,
+} from "../modules/captures/domain/capture.js";
 import type { Dish, DishRepository } from "../modules/dishes/domain/dish.js";
 import type { ModelPublicationRepository } from "../modules/models/domain/model-publication.js";
 import type { TableRepository } from "../modules/tables/domain/table.js";
 import { createApp } from "../app.js";
 import { parseApiConfig } from "../config.js";
+import { TableUseCases } from "../modules/tables/application/tables.js";
 import { PublicMenuCache } from "../shared/cache/public-menu-cache.js";
 import { hashPassword } from "../modules/auth/application/password.js";
 import {
@@ -137,7 +141,7 @@ function stubTableRepo(): TableRepository {
   };
 }
 
-function stubCaptureRepo(): CaptureRepository {
+function stubCaptureReadRepo(): CaptureReadRepository {
   return {
     async dishExists() {
       return false;
@@ -160,6 +164,14 @@ function stubCaptureRepo(): CaptureRepository {
     async findModelArtifact() {
       return null;
     },
+    async findPhoto() {
+      return null;
+    },
+  };
+}
+
+function stubCaptureWriteRepo(): CaptureWriteRepository {
+  return {
     async createOrResumeDraft() {
       return null;
     },
@@ -174,9 +186,6 @@ function stubCaptureRepo(): CaptureRepository {
     },
     async reprocessCapture() {
       return { kind: "not_found" };
-    },
-    async findPhoto() {
-      return null;
     },
   };
 }
@@ -206,6 +215,7 @@ function buildTestApp(options: {
   secureCookies?: boolean;
   dishes?: DishRepository;
   tables?: TableRepository;
+  publicMenuCache?: PublicMenuCache;
   readiness?: {
     checkDatabase: () => Promise<boolean>;
     checkRedis: (() => Promise<boolean>) | null;
@@ -224,14 +234,15 @@ function buildTestApp(options: {
       auth: options.repository,
       dishes: options.dishes ?? stubDishRepo(),
       tables: options.tables ?? stubTableRepo(),
-      captures: stubCaptureRepo(),
+      captureRead: stubCaptureReadRepo(),
+      captureWrite: stubCaptureWriteRepo(),
       modelPublication: stubModelPublicationRepo(),
     },
     storage: {
       photos: { save: async () => {}, read: async () => null, remove: async () => {} },
       models: { read: async () => null },
     },
-    publicMenuCache: new PublicMenuCache(),
+    publicMenuCache: options.publicMenuCache ?? new PublicMenuCache(),
     outboxDispatcher: null,
     readiness: options.readiness ?? {
       checkDatabase: async () => true,
@@ -455,7 +466,7 @@ describe("admin authentication", () => {
     assert.equal(revalidated.status, 304);
   });
 
-  it("characterizes unvalidated :id params on dishes and tables reaching repository (22P02 -> 500)", async () => {
+  it("validates :id params on dishes and tables with uuidParamSchema (400 invalid_request)", async () => {
     const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const assertPgUuid = (id: string) => {
       if (!uuidPattern.test(id)) {
@@ -526,8 +537,8 @@ describe("admin authentication", () => {
     const getDishRes = await app.request("/admin/dishes/not-a-uuid", {
       headers: { Cookie: cookie },
     });
-    assert.equal(getDishRes.status, 500);
-    assert.deepEqual(await getDishRes.json(), { error: "internal_error" });
+    assert.equal(getDishRes.status, 400);
+    assert.deepEqual(await getDishRes.json(), { error: "invalid_request" });
 
     const putDishRes = await app.request("/admin/dishes/not-a-uuid", {
       method: "PUT",
@@ -540,33 +551,33 @@ describe("admin authentication", () => {
         coverImageUrl: null,
       }),
     });
-    assert.equal(putDishRes.status, 500);
-    assert.deepEqual(await putDishRes.json(), { error: "internal_error" });
+    assert.equal(putDishRes.status, 400);
+    assert.deepEqual(await putDishRes.json(), { error: "invalid_request" });
 
     const delDishRes = await app.request("/admin/dishes/not-a-uuid", {
       method: "DELETE",
       headers: { Origin: ORIGIN, Cookie: cookie },
     });
-    assert.equal(delDishRes.status, 500);
-    assert.deepEqual(await delDishRes.json(), { error: "internal_error" });
+    assert.equal(delDishRes.status, 400);
+    assert.deepEqual(await delDishRes.json(), { error: "invalid_request" });
 
     const patchTableRes = await app.request("/admin/tables/not-a-uuid/active", {
       method: "PATCH",
       headers: { Origin: ORIGIN, Cookie: cookie, "Content-Type": "application/json" },
       body: JSON.stringify({ active: true }),
     });
-    assert.equal(patchTableRes.status, 500);
-    assert.deepEqual(await patchTableRes.json(), { error: "internal_error" });
+    assert.equal(patchTableRes.status, 400);
+    assert.deepEqual(await patchTableRes.json(), { error: "invalid_request" });
 
     const rotateTableRes = await app.request("/admin/tables/not-a-uuid/rotate", {
       method: "POST",
       headers: { Origin: ORIGIN, Cookie: cookie },
     });
-    assert.equal(rotateTableRes.status, 500);
-    assert.deepEqual(await rotateTableRes.json(), { error: "internal_error" });
+    assert.equal(rotateTableRes.status, 400);
+    assert.deepEqual(await rotateTableRes.json(), { error: "invalid_request" });
   });
 
-  it("characterizes PATCH /admin/tables/:id/active body validation", async () => {
+  it("validates PATCH /admin/tables/:id/active body with tableActiveInputSchema", async () => {
     const tableId = "00000000-0000-4000-8000-000000000010";
     const tableRepo: TableRepository = {
       async list() {
@@ -610,7 +621,12 @@ describe("admin authentication", () => {
     });
     const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0]!;
 
-    for (const rawBody of ["{", JSON.stringify({}), JSON.stringify({ active: "true" })]) {
+    for (const rawBody of [
+      "{",
+      JSON.stringify({}),
+      JSON.stringify({ active: "true" }),
+      JSON.stringify({ active: false, unknownField: "ignored" }),
+    ]) {
       const res = await app.request(`/admin/tables/${tableId}/active`, {
         method: "PATCH",
         headers: { Origin: ORIGIN, Cookie: cookie, "Content-Type": "application/json" },
@@ -620,16 +636,90 @@ describe("admin authentication", () => {
       assert.deepEqual(await res.json(), { error: "invalid_request" });
     }
 
-    // Current manual check does not reject unknown extra keys
-    const extraKeyRes = await app.request(`/admin/tables/${tableId}/active`, {
+    const validRes = await app.request(`/admin/tables/${tableId}/active`, {
       method: "PATCH",
       headers: { Origin: ORIGIN, Cookie: cookie, "Content-Type": "application/json" },
-      body: JSON.stringify({ active: false, unknownField: "ignored" }),
+      body: JSON.stringify({ active: false }),
     });
-    assert.equal(extraKeyRes.status, 200);
-    const body = (await extraKeyRes.json()) as { id: string; active: boolean };
+    assert.equal(validRes.status, 200);
+    const body = (await validRes.json()) as { id: string; active: boolean };
     assert.equal(body.id, tableId);
     assert.equal(body.active, false);
+  });
+
+  it("delegates table normalization, token rotation, ETag, and cache invalidation to TableUseCases", async () => {
+    const tableId = "00000000-0000-4000-8000-000000000011";
+    let storedToken = "T".repeat(43);
+    const menuCache = new PublicMenuCache();
+    menuCache.set(storedToken, {
+      restaurantId: RESTAURANT_ID,
+      restaurantName: "Restaurante Piloto",
+      tableName: "Mesa 1",
+      version: "v1",
+      dishes: [],
+    });
+    let createdName = "";
+    const tableRepo: TableRepository = {
+      async list() {
+        return [];
+      },
+      async create(restaurantId, name, token) {
+        createdName = name;
+        storedToken = token;
+        return {
+          id: tableId,
+          restaurantId,
+          name,
+          token,
+          active: true,
+          createdAt: new Date("2026-12-27T10:00:00.000Z"),
+          updatedAt: new Date("2026-12-27T10:00:00.000Z"),
+        };
+      },
+      async setActive() {
+        return null;
+      },
+      async rotateToken(restaurantId, id, token) {
+        if (restaurantId !== RESTAURANT_ID || id !== tableId) return null;
+        storedToken = token;
+        return {
+          id,
+          restaurantId,
+          name: createdName || "Mesa 1",
+          token,
+          active: true,
+          createdAt: new Date("2026-12-27T10:00:00.000Z"),
+          updatedAt: new Date("2026-12-27T10:00:00.000Z"),
+        };
+      },
+      async resolve(token) {
+        if (token !== storedToken) return null;
+        return {
+          restaurantId: RESTAURANT_ID,
+          restaurantName: "Restaurante Piloto",
+          tableName: "Mesa",
+          version: "v2",
+          dishes: [],
+        };
+      },
+      async resolveModel() {
+        return null;
+      },
+    };
+
+    const tables = new TableUseCases(tableRepo, menuCache, { read: async () => null });
+    const created = await tables.create(RESTAURANT_ID, "  Mes\u0061\u0301 01  ");
+    assert.equal(created.name, "Mesá 01");
+    assert.match(created.token, /^[A-Za-z0-9_-]{43}$/);
+
+    const resolved = await tables.resolvePublicMenu(created.token);
+    assert.ok(resolved);
+    assert.ok(menuCache.get(created.token));
+
+    const rotated = await tables.rotateToken(RESTAURANT_ID, tableId);
+    assert.ok(rotated);
+    assert.notEqual(rotated.token, created.token);
+    assert.equal(menuCache.get(created.token), null);
   });
 
   it("characterizes public GET /dishes JSON shape and current /health/live vs /health/ready routing", async () => {
