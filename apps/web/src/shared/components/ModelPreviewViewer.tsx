@@ -3,6 +3,18 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import {
+  classifyHttpStatusFailure,
+  classifyViewerException,
+  createViewerFailure,
+  detectViewer3dSupport,
+  inspectGlbPayload,
+  ViewerTypedError,
+  type ViewerFailureInfo,
+} from "./model-viewer-failure";
+
+const MODEL_FETCH_TIMEOUT_MS = 12_000;
+const GL_OUT_OF_MEMORY = 0x0505;
 
 type ModelPreviewViewerProps = {
   downloadUrl: string;
@@ -10,6 +22,7 @@ type ModelPreviewViewerProps = {
   credentials?: RequestCredentials;
   fallback2dUrl?: string | null;
   fallback2dAlt?: string;
+  onFailure?: (failure: ViewerFailureInfo) => void;
 };
 
 type ViewerCameraController = {
@@ -42,13 +55,19 @@ export function ModelPreviewViewer({
   credentials = "same-origin",
   fallback2dUrl = null,
   fallback2dAlt = "",
+  onFailure,
 }: ModelPreviewViewerProps) {
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const controllerRef = React.useRef<ViewerCameraController | null>(null);
   const autoRotateRef = React.useRef(false);
+  const onFailureRef = React.useRef(onFailure);
   const [status, setStatus] = React.useState<"loading" | "ready" | "error">("loading");
   const [errorMessage, setErrorMessage] = React.useState("");
   const [autoRotate, setAutoRotate] = React.useState(false);
+
+  React.useEffect(() => {
+    onFailureRef.current = onFailure;
+  }, [onFailure]);
 
   React.useEffect(() => {
     autoRotateRef.current = autoRotate;
@@ -61,11 +80,33 @@ export function ModelPreviewViewer({
 
     const abortController = new AbortController();
     let frameId = 0;
+    let timeoutId = 0;
+    let timedOut = false;
     let disposed = false;
+    let failureReported = false;
     let renderer: THREE.WebGLRenderer | null = null;
     let controls: OrbitControls | null = null;
     let loadedRoot: THREE.Object3D | null = null;
     let resizeObserver: ResizeObserver | null = null;
+    let contextLostElement: HTMLCanvasElement | null = null;
+
+    function reportFailure(failure: ViewerFailureInfo): void {
+      if (disposed || failureReported) return;
+      failureReported = true;
+      if (frameId) {
+        window.cancelAnimationFrame(frameId);
+        frameId = 0;
+      }
+      controllerRef.current = null;
+      setStatus("error");
+      setErrorMessage(failure.message);
+      onFailureRef.current?.(failure);
+    }
+
+    const onContextLost = (event: Event) => {
+      event.preventDefault();
+      reportFailure(createViewerFailure("out_of_memory"));
+    };
 
     async function mountScene() {
       if (!container) return;
@@ -74,17 +115,55 @@ export function ModelPreviewViewer({
         setErrorMessage("");
         controllerRef.current = null;
 
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+          throw new ViewerTypedError("offline");
+        }
+        if (!detectViewer3dSupport()) {
+          throw new ViewerTypedError("unsupported_device");
+        }
+
+        timeoutId = window.setTimeout(() => {
+          timedOut = true;
+          abortController.abort();
+        }, MODEL_FETCH_TIMEOUT_MS);
+
         const response = await fetch(downloadUrl, {
           credentials,
           signal: abortController.signal,
         });
+        window.clearTimeout(timeoutId);
+        timeoutId = 0;
+
         if (!response.ok) {
-          throw new Error("Não foi possível carregar o arquivo GLB.");
+          throw new ViewerTypedError(classifyHttpStatusFailure(response.status));
         }
-        const buffer = await response.arrayBuffer();
+
+        let buffer: ArrayBuffer;
+        try {
+          buffer = await response.arrayBuffer();
+        } catch (bufferError) {
+          if (bufferError instanceof RangeError) {
+            throw new ViewerTypedError("out_of_memory");
+          }
+          throw bufferError;
+        }
         if (disposed) return;
 
-        renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        const payloadIssue = inspectGlbPayload(buffer, response.headers.get("Content-Type"));
+        if (payloadIssue !== null) {
+          throw new ViewerTypedError(payloadIssue);
+        }
+
+        try {
+          renderer = new THREE.WebGLRenderer({
+            antialias: true,
+            alpha: true,
+            powerPreference: "low-power",
+          });
+        } catch {
+          throw new ViewerTypedError("unsupported_device");
+        }
+
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
         renderer.outputColorSpace = THREE.SRGBColorSpace;
         const width = container.clientWidth || 320;
@@ -92,6 +171,8 @@ export function ModelPreviewViewer({
         renderer.setSize(width, height);
         container.innerHTML = "";
         container.appendChild(renderer.domElement);
+        contextLostElement = renderer.domElement;
+        contextLostElement.addEventListener("webglcontextlost", onContextLost, false);
 
         const scene = new THREE.Scene();
         scene.background = new THREE.Color(0xf6f8f6);
@@ -114,7 +195,8 @@ export function ModelPreviewViewer({
 
         const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
           loader.parse(buffer, "", resolve, (err) => {
-            reject(err instanceof Error ? err : new Error("Falha ao decodificar GLB."));
+            const category = classifyViewerException(err);
+            reject(new ViewerTypedError(category === "runtime_error" ? "model_corrupt" : category));
           });
         });
 
@@ -147,6 +229,12 @@ export function ModelPreviewViewer({
 
         const activeControls = controls;
         const activeRenderer = renderer;
+
+        activeRenderer.render(scene, camera);
+        const gl = activeRenderer.getContext();
+        if (typeof gl?.getError === "function" && gl.getError() === GL_OUT_OF_MEMORY) {
+          throw new ViewerTypedError("out_of_memory");
+        }
 
         controllerRef.current = {
           rotateAzimuth(deltaRadians: number) {
@@ -193,20 +281,24 @@ export function ModelPreviewViewer({
         setStatus("ready");
 
         const renderLoop = () => {
-          if (disposed) return;
+          if (disposed || failureReported) return;
           activeControls.update();
           activeRenderer.render(scene, camera);
           frameId = window.requestAnimationFrame(renderLoop);
         };
         renderLoop();
       } catch (error) {
-        if (disposed || abortController.signal.aborted) return;
-        setStatus("error");
-        setErrorMessage(
-          error instanceof Error
-            ? error.message
-            : "Não foi possível abrir o modelo 3D neste navegador.",
-        );
+        if (timeoutId) {
+          window.clearTimeout(timeoutId);
+          timeoutId = 0;
+        }
+        if (disposed || (abortController.signal.aborted && !timedOut)) return;
+        const category = timedOut
+          ? typeof navigator !== "undefined" && navigator.onLine === false
+            ? "offline"
+            : "network_error"
+          : classifyViewerException(error);
+        reportFailure(createViewerFailure(category));
       }
     }
 
@@ -214,13 +306,22 @@ export function ModelPreviewViewer({
 
     return () => {
       disposed = true;
+      if (timeoutId) window.clearTimeout(timeoutId);
       abortController.abort();
       controllerRef.current = null;
       resizeObserver?.disconnect();
       if (frameId) window.cancelAnimationFrame(frameId);
+      if (contextLostElement) {
+        contextLostElement.removeEventListener("webglcontextlost", onContextLost, false);
+      }
       controls?.dispose();
       if (loadedRoot) disposeObjectTree(loadedRoot);
-      renderer?.dispose();
+      if (renderer) {
+        if (typeof renderer.forceContextLoss === "function") {
+          renderer.forceContextLoss();
+        }
+        renderer.dispose();
+      }
       if (container) container.innerHTML = "";
     };
   }, [downloadUrl, credentials]);

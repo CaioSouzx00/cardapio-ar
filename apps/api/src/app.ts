@@ -93,6 +93,7 @@ export function createApp(deps: AppDependencies) {
     deps.repositories.tables,
     deps.publicMenuCache,
     deps.storage.models,
+    deps.logger,
   );
   const captureRead = new CaptureReadUseCases(
     deps.repositories.captureRead,
@@ -127,7 +128,9 @@ export function createApp(deps: AppDependencies) {
     requireSession,
     deps.logger,
   );
-  const tableRoutes = createTableRoutes(tables, deps.config.publicAppOrigin, requireSession);
+  const tableRoutes = createTableRoutes(tables, deps.config.publicAppOrigin, requireSession, {
+    trustProxy: deps.config.trustProxy,
+  });
   const dishRoutes = createDishRoutes(dishes, requireSession);
   const captureRoutes = createCaptureRoutes(captureRead, captureWrite, requireSession, deps.logger);
   const modelRoutes = createModelRoutes(modelPublication, requireSession);

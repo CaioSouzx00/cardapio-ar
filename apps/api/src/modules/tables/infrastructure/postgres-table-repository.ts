@@ -4,6 +4,7 @@ import {
   type DishCategory,
   type PublicDishModelDto,
 } from "@cardapio/contracts";
+import { sanitizePublicCoverImageUrl } from "../../dishes/index.js";
 import type { DiningTable, PublicMenuModelAsset, TableRepository } from "../domain/table.js";
 
 type Row = {
@@ -176,7 +177,7 @@ export class PostgresTableRepository implements TableRepository {
           description: (d.description ?? "").slice(0, 320),
           priceCents: d.price_cents ?? 0,
           category: d.category,
-          coverImageUrl: publicImageUrl(d.cover_image_url),
+          coverImageUrl: sanitizePublicCoverImageUrl(d.cover_image_url),
           publishedModel: mapPublicDishModel(token, d),
         })),
     };
@@ -268,24 +269,4 @@ function mapPublicDishModel(
     dimensions: parsedDimensions.data,
     url: `/api/public/tables/${encodeURIComponent(token)}/models/${encodeURIComponent(row.published_model_artifact_id)}`,
   };
-}
-
-function publicImageUrl(value: string | null): string | null {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    if (
-      url.protocol !== "https:" ||
-      url.username ||
-      url.password ||
-      url.hostname === "localhost" ||
-      url.hostname.endsWith(".local") ||
-      url.hostname === "127.0.0.1" ||
-      url.hostname === "::1"
-    )
-      return null;
-    return url.toString();
-  } catch {
-    return null;
-  }
 }

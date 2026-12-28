@@ -57,6 +57,8 @@ const DEFAULT_ERROR_MESSAGES: Partial<Record<ApiErrorCode, string>> = {
   dish_or_model_not_found: "Prato ou modelo 3D não encontrados.",
   model_not_validated:
     "Publicação bloqueada: apenas modelos GLB aprovados na validação técnica podem ser publicados.",
+  cover_image_required:
+    "Cadastre uma foto de capa válida (HTTPS) no prato antes de publicar ou manter um modelo 3D no cardápio.",
 };
 
 function resolveErrorCode(rawError: unknown, status: number): ApiErrorCode {

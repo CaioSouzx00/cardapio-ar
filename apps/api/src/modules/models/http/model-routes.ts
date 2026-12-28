@@ -11,6 +11,7 @@ import { parseUuidParam } from "../../../shared/http/parse-params.js";
 export const MODEL_PUBLICATION_ERROR_STATUS = {
   dish_or_model_not_found: 404,
   model_not_validated: 422,
+  cover_image_required: 422,
   processing_in_progress: 409,
 } as const satisfies Record<ModelPublicationDomainError["code"], ContentfulStatusCode>;
 

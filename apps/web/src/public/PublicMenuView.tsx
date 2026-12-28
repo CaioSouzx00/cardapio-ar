@@ -1,6 +1,13 @@
 import React, { Suspense } from "react";
-import type { DishCategory, PublicDishDto } from "@cardapio/contracts";
-import { api, requestJson } from "../shared/api/client";
+import type { DishCategory, PublicDishDto, PublicMenuResponse } from "@cardapio/contracts";
+import {
+  detectViewer3dSupport,
+  type ViewerFailureInfo,
+} from "../shared/components/model-viewer-failure";
+import { ViewerErrorBoundary } from "../shared/components/ViewerErrorBoundary";
+import { DishPhotoZoomModal } from "./DishPhotoZoomModal";
+import { fetchPublicMenu } from "./public-menu-client";
+import { useViewerFallbackTelemetry } from "./useViewerFallbackTelemetry";
 
 const ModelPreviewViewer = React.lazy(() =>
   import("../shared/components/ModelPreviewViewer").then((module) => ({
@@ -20,20 +27,46 @@ const categoryNames: Record<DishCategory, string> = {
 const money = (cents: number) =>
   new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(cents / 100);
 
-function DishCover({ src, name, eager }: { src: string; name: string; eager: boolean }) {
+function DishCover({
+  src,
+  name,
+  eager,
+  variant = "card",
+  onOpenZoom,
+}: {
+  src: string | null;
+  name: string;
+  eager: boolean;
+  variant?: "card" | "fallback";
+  onOpenZoom?: (() => void) | undefined;
+}) {
   const [failed, setFailed] = React.useState(false);
-  if (failed) {
+
+  React.useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  if (!src || failed) {
     return (
-      <div className="menu-cover-fallback" role="img" aria-label={`Foto indisponível: ${name}`}>
+      <div
+        className={
+          variant === "fallback"
+            ? "menu-cover-fallback menu-cover-fallback-large"
+            : "menu-cover-fallback"
+        }
+        role="img"
+        aria-label={`Foto indisponível: ${name}`}
+      >
         <span aria-hidden="true">🍽</span>
         <small>Foto indisponível</small>
       </div>
     );
   }
-  return (
+
+  const image = (
     <img
       src={src}
-      alt={name}
+      alt={variant === "fallback" ? `Foto 2D de ${name}` : name}
       width="640"
       height="480"
       loading={eager ? "eager" : "lazy"}
@@ -42,38 +75,91 @@ function DishCover({ src, name, eager }: { src: string; name: string; eager: boo
       onError={() => setFailed(true)}
     />
   );
+
+  if (!onOpenZoom) {
+    return image;
+  }
+
+  return (
+    <button
+      type="button"
+      className="menu-cover-button"
+      aria-label={`Ampliar foto de ${name}`}
+      onClick={onOpenZoom}
+    >
+      {image}
+      <span className="menu-cover-zoom-badge" aria-hidden="true">
+        Ampliar
+      </span>
+    </button>
+  );
 }
 
 export function PublicMenuView({ token }: { token: string }) {
-  const [data, setData] = React.useState<{
-    restaurantName: string;
-    tableName: string;
-    dishes: PublicDishDto[];
-  } | null>(null);
+  const [data, setData] = React.useState<PublicMenuResponse | null>(null);
   const [failed, setFailed] = React.useState(false);
   const [open3dDishId, setOpen3dDishId] = React.useState<string | null>(null);
+  const [zoomDish, setZoomDish] = React.useState<PublicDishDto | null>(null);
+  const [dishFailures, setDishFailures] = React.useState<
+    Readonly<Record<string, ViewerFailureInfo>>
+  >({});
+  const [retryCounts, setRetryCounts] = React.useState<Readonly<Record<string, number>>>({});
+
+  const viewerSupported = React.useMemo(() => detectViewer3dSupport(), []);
+  const reportFallback = useViewerFallbackTelemetry(token);
 
   React.useEffect(() => {
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 8000);
-    void requestJson<{
-      restaurantName: string;
-      tableName: string;
-      dishes: PublicDishDto[];
-    }>(
-      api.public.tables[":token"].$get(
-        { param: { token } },
-        { init: { signal: controller.signal, credentials: "omit" } },
-      ),
-    )
+    void fetchPublicMenu(token, controller.signal)
       .then((payload) => setData(payload))
-      .catch(() => setFailed(true))
+      .catch(() => {
+        if (!controller.signal.aborted || controller.signal.reason !== "unmount") {
+          setFailed(true);
+        }
+      })
       .finally(() => window.clearTimeout(timeout));
     return () => {
-      controller.abort();
+      controller.abort("unmount");
       window.clearTimeout(timeout);
     };
   }, [token]);
+
+  React.useEffect(() => {
+    if (!data || viewerSupported) return;
+    if (data.dishes.some((dish) => dish.publishedModel !== null)) {
+      reportFallback("device", "unsupported_device");
+    }
+  }, [data, viewerSupported, reportFallback]);
+
+  const handleViewerFailure = React.useCallback(
+    (dishId: string, failure: ViewerFailureInfo) => {
+      const attempt = retryCounts[dishId] ?? 0;
+      reportFallback(`${dishId}:${attempt}`, failure.category);
+      setDishFailures((prev) => ({ ...prev, [dishId]: failure }));
+    },
+    [reportFallback, retryCounts],
+  );
+
+  function openDish3d(dishId: string): void {
+    setDishFailures((prev) => {
+      const existing = prev[dishId];
+      if (!existing || !existing.recoverable) return prev;
+      const next = { ...prev };
+      delete next[dishId];
+      return next;
+    });
+    setOpen3dDishId(dishId);
+  }
+
+  function retryDish3d(dishId: string): void {
+    setRetryCounts((prev) => ({ ...prev, [dishId]: (prev[dishId] ?? 0) + 1 }));
+    setDishFailures((prev) => {
+      const next = { ...prev };
+      delete next[dishId];
+      return next;
+    });
+  }
 
   if (failed) {
     return (
@@ -130,42 +216,156 @@ export function PublicMenuView({ token }: { token: string }) {
               {data.dishes
                 .filter((d) => d.category === category)
                 .map((d, index) => {
+                  const dishFailure = dishFailures[d.id] ?? null;
+                  const hasPermanentFailure = dishFailure !== null && !dishFailure.recoverable;
                   const is3dOpen = open3dDishId === d.id && d.publishedModel !== null;
+                  const reasonId = `dish-3d-reason-${d.id}`;
+                  const retryAttempt = retryCounts[d.id] ?? 0;
+
+                  let unavailableReason: string | null = null;
+                  if (d.publishedModel === null) {
+                    unavailableReason = "Modelo 3D ainda não disponível para este prato.";
+                  } else if (!viewerSupported) {
+                    unavailableReason =
+                      "Visualização 3D não suportada neste navegador ou aparelho.";
+                  } else if (hasPermanentFailure && !is3dOpen) {
+                    unavailableReason = dishFailure.message;
+                  }
+
                   return (
                     <article className="menu-item" key={d.id}>
-                      {d.coverImageUrl && (
-                        <DishCover src={d.coverImageUrl} name={d.name} eager={index === 0} />
-                      )}
+                      <DishCover
+                        src={d.coverImageUrl}
+                        name={d.name}
+                        eager={index === 0}
+                        onOpenZoom={d.coverImageUrl ? () => setZoomDish(d) : undefined}
+                      />
                       <div>
                         <h3>{d.name}</h3>
                         {d.description && <p>{d.description}</p>}
                         <strong>{money(d.priceCents)}</strong>
-                        {d.publishedModel && (
-                          <div className="menu-item-3d-actions">
+
+                        <div className="menu-item-3d-actions">
+                          <button
+                            type="button"
+                            className="secondary"
+                            onClick={() => setZoomDish(d)}
+                          >
+                            Ver detalhes e foto
+                          </button>
+                          {d.publishedModel === null ? (
+                            <button
+                              type="button"
+                              className="secondary"
+                              disabled
+                              aria-describedby={reasonId}
+                            >
+                              3D indisponível
+                            </button>
+                          ) : unavailableReason !== null ? (
+                            <button
+                              type="button"
+                              className="secondary"
+                              disabled
+                              aria-describedby={reasonId}
+                            >
+                              Ver em 3D
+                            </button>
+                          ) : (
                             <button
                               type="button"
                               className="secondary"
                               aria-expanded={is3dOpen}
-                              onClick={() => setOpen3dDishId(is3dOpen ? null : d.id)}
+                              onClick={() => (is3dOpen ? setOpen3dDishId(null) : openDish3d(d.id))}
                             >
                               {is3dOpen ? "Fechar visualização 3D" : "Ver em 3D"}
                             </button>
-                          </div>
+                          )}
+                        </div>
+                        {unavailableReason && (
+                          <small id={reasonId} className="menu-item-3d-reason">
+                            {unavailableReason}
+                          </small>
                         )}
                       </div>
+
                       {is3dOpen && d.publishedModel && (
                         <div className="menu-item-3d-panel">
-                          <Suspense
-                            fallback={<p className="job-status-meta">Carregando modelo 3D…</p>}
-                          >
-                            <ModelPreviewViewer
-                              downloadUrl={d.publishedModel.url}
-                              dishLabel={`Visualização 3D de ${d.name}`}
-                              credentials="omit"
-                              fallback2dUrl={d.coverImageUrl}
-                              fallback2dAlt={d.name}
-                            />
-                          </Suspense>
+                          {dishFailure ? (
+                            <div
+                              className="menu-fallback-card"
+                              role="region"
+                              aria-label={`Visualização 2D de ${d.name}`}
+                            >
+                              <p className="menu-fallback-notice" role="alert">
+                                {dishFailure.message}
+                              </p>
+                              <DishCover
+                                src={d.coverImageUrl}
+                                name={d.name}
+                                eager
+                                variant="fallback"
+                                onOpenZoom={d.coverImageUrl ? () => setZoomDish(d) : undefined}
+                              />
+                              <p className="menu-fallback-summary">
+                                <strong>{d.name}</strong> · {money(d.priceCents)}
+                              </p>
+                              <div className="menu-fallback-actions">
+                                <button type="button" onClick={() => setOpen3dDishId(null)}>
+                                  Voltar para visualização 2D
+                                </button>
+                                <button
+                                  type="button"
+                                  className="secondary"
+                                  onClick={() => {
+                                    setOpen3dDishId(null);
+                                    setZoomDish(d);
+                                  }}
+                                >
+                                  Ampliar foto com zoom
+                                </button>
+                                {dishFailure.recoverable && (
+                                  <button
+                                    type="button"
+                                    className="secondary"
+                                    onClick={() => retryDish3d(d.id)}
+                                  >
+                                    Tentar 3D novamente
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ) : (
+                            <ViewerErrorBoundary
+                              key={`${d.id}:${retryAttempt}`}
+                              fallback={null}
+                              onFailure={(failure) => handleViewerFailure(d.id, failure)}
+                            >
+                              <Suspense
+                                fallback={
+                                  <div className="menu-3d-loading">
+                                    <p className="job-status-meta">Carregando visualização 3D…</p>
+                                    <button
+                                      type="button"
+                                      className="secondary"
+                                      onClick={() => setOpen3dDishId(null)}
+                                    >
+                                      Voltar para visualização 2D
+                                    </button>
+                                  </div>
+                                }
+                              >
+                                <ModelPreviewViewer
+                                  downloadUrl={d.publishedModel.url}
+                                  dishLabel={`Visualização 3D de ${d.name}`}
+                                  credentials="omit"
+                                  fallback2dUrl={d.coverImageUrl}
+                                  fallback2dAlt={d.name}
+                                  onFailure={(failure) => handleViewerFailure(d.id, failure)}
+                                />
+                              </Suspense>
+                            </ViewerErrorBoundary>
+                          )}
                         </div>
                       )}
                     </article>
@@ -174,6 +374,15 @@ export function PublicMenuView({ token }: { token: string }) {
             </section>
           ))}
         </>
+      )}
+
+      {zoomDish && (
+        <DishPhotoZoomModal
+          dish={zoomDish}
+          categoryLabel={categoryNames[zoomDish.category]}
+          formattedPrice={money(zoomDish.priceCents)}
+          onClose={() => setZoomDish(null)}
+        />
       )}
     </main>
   );

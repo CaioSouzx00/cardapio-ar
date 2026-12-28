@@ -10,6 +10,7 @@ import {
   type ModelRejectionNextAction,
 } from "@cardapio/contracts";
 import type { CaptureModelArtifact } from "../../captures/index.js";
+import { sanitizePublicCoverImageUrl } from "../../dishes/index.js";
 import type {
   DishModelOverview,
   ModelAuditEntry,
@@ -33,6 +34,7 @@ import { withTransaction } from "../../../shared/db/transaction.js";
 
 type DishLockRow = {
   id: string;
+  cover_image_url: string | null;
   published_model_artifact_id: string | null;
 };
 
@@ -77,7 +79,7 @@ export class PostgresModelPublicationRepository implements ModelPublicationRepos
     dishId: string,
   ): Promise<DishLockRow | null> {
     const result = await client.query<DishLockRow>(
-      `SELECT id, published_model_artifact_id
+      `SELECT id, cover_image_url, published_model_artifact_id
        FROM dishes
        WHERE restaurant_id = $1 AND id = $2
        FOR UPDATE`,
@@ -192,6 +194,13 @@ export class PostgresModelPublicationRepository implements ModelPublicationRepos
         return {
           commit: false,
           value: { kind: "not_validated", validationReport: target.validationReport },
+        };
+      }
+
+      if (sanitizePublicCoverImageUrl(dish.cover_image_url) === null) {
+        return {
+          commit: false,
+          value: { kind: "cover_image_required" },
         };
       }
 

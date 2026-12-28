@@ -1,4 +1,6 @@
-import type { PublicDishDto } from "@cardapio/contracts";
+import type { PublicDishDto, PublicMenuResponse } from "@cardapio/contracts";
+
+export const PUBLIC_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
 export type DiningTable = {
   id: string;
@@ -26,11 +28,7 @@ export type PublicMenuModelAsset = {
   byteSize: number;
 };
 
-export type PublicMenuPayload = {
-  restaurantName: string;
-  tableName: string;
-  dishes: PublicDishDto[];
-};
+export type PublicMenuPayload = PublicMenuResponse;
 
 export interface PublicMenuCachePort {
   get(token: string): PublicMenuResolution | null;

@@ -37,7 +37,8 @@ export type PublishModelOutcome =
       overview: DishModelOverview;
     }
   | { kind: "not_found" }
-  | { kind: "not_validated"; validationReport: ModelValidationReport };
+  | { kind: "not_validated"; validationReport: ModelValidationReport }
+  | { kind: "cover_image_required" };
 
 export type UnpublishModelOutcome =
   | {
@@ -87,7 +88,10 @@ export interface ModelPublicationRepository {
 }
 
 export type ModelPublicationDomainErrorCode =
-  "dish_or_model_not_found" | "model_not_validated" | "processing_in_progress";
+  | "dish_or_model_not_found"
+  | "model_not_validated"
+  | "cover_image_required"
+  | "processing_in_progress";
 
 export class ModelPublicationDomainError extends DomainError {
   declare readonly code: ModelPublicationDomainErrorCode;
