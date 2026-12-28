@@ -1,6 +1,10 @@
 import type { DishCategory, DishInput } from "@cardapio/contracts";
-import type { DishRepository } from "../domain/dish.js";
-import { normalizeDishInput } from "../domain/dish.js";
+import {
+  DishCoverRequiredError,
+  normalizeDishInput,
+  sanitizePublicCoverImageUrl,
+  type DishRepository,
+} from "../domain/dish.js";
 import type { MenuCacheInvalidator } from "../../../shared/cache/menu-cache.js";
 
 export class DishUseCases {
@@ -24,7 +28,16 @@ export class DishUseCases {
   }
 
   async update(restaurantId: string, id: string, input: DishInput) {
-    const updated = await this.repository.update(restaurantId, id, normalizeDishInput(input));
+    const normalized = normalizeDishInput(input);
+    const existing = await this.repository.findById(restaurantId, id);
+    if (!existing) return null;
+    if (
+      existing.publishedModelArtifactId !== null &&
+      sanitizePublicCoverImageUrl(normalized.coverImageUrl) === null
+    ) {
+      throw new DishCoverRequiredError();
+    }
+    const updated = await this.repository.update(restaurantId, id, normalized);
     if (updated) {
       await this.menuCacheInvalidator.invalidateRestaurantMenu(restaurantId);
     }

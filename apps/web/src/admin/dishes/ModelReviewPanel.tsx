@@ -58,6 +58,7 @@ function formatByteSize(byteSize: number): string {
 type ModelReviewPanelProps = {
   dishId: string;
   dishName: string;
+  hasCoverImage?: boolean;
   overview: DishModelOverviewDto | null;
   loading: boolean;
   busy: boolean;
@@ -76,6 +77,7 @@ type ModelReviewPanelProps = {
 export function ModelReviewPanel({
   dishId,
   dishName,
+  hasCoverImage = true,
   overview,
   loading,
   busy,
@@ -312,6 +314,13 @@ export function ModelReviewPanel({
         </p>
       )}
 
+      {!hasCoverImage && (
+        <p className="job-status-error" role="status">
+          Foto de capa obrigatória para publicação 3D: cadastre uma URL HTTPS válida no prato antes
+          de publicar no cardápio.
+        </p>
+      )}
+
       <div className="model-review-actions">
         <button
           type="button"
@@ -370,6 +379,13 @@ export function ModelReviewPanel({
             {rejectValidationError}
           </p>
         )}
+        {!hasCoverImage && (
+          <p className="job-status-error" role="status">
+            Foto de capa obrigatória para publicação 3D: cadastre uma URL HTTPS válida no prato
+            antes de publicar no cardápio.
+          </p>
+        )}
+
         <div className="model-review-actions">
           <button
             type="button"

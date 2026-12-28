@@ -928,4 +928,147 @@ describe("admin authentication", () => {
       console.error = originalError;
     }
   });
+
+  it("records aggregated public viewer fallback telemetry without leaking tokens, IPs, or user agents and enforces validation & rate limits", async () => {
+    const activeToken = "F".repeat(43);
+    const inactiveToken = "I".repeat(43);
+    const infoLines: string[] = [];
+    const originalInfo = console.info;
+    console.info = (msg: unknown) => {
+      infoLines.push(String(msg));
+    };
+
+    const tableRepo: TableRepository = {
+      async list() {
+        return [];
+      },
+      async create() {
+        throw new Error("not implemented");
+      },
+      async setActive() {
+        return null;
+      },
+      async rotateToken() {
+        return null;
+      },
+      async resolveModel() {
+        return null;
+      },
+      async resolve(candidate) {
+        if (candidate !== activeToken) return null;
+        return {
+          restaurantId: RESTAURANT_ID,
+          restaurantName: "Restaurante Piloto",
+          tableName: "Mesa 07",
+          version: "2026-12-28T00:00:00.000Z:v1",
+          dishes: [],
+        };
+      },
+    };
+
+    try {
+      const app = buildTestApp({
+        repository: new FakeRepository(),
+        tables: tableRepo,
+        logger: createJsonLogger(),
+      });
+
+      // Invalid token length or inactive token -> 404 without logging
+      const shortTokenRes = await app.request("/public/tables/short-token/viewer-fallback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ category: "offline" }),
+      });
+      assert.equal(shortTokenRes.status, 404);
+
+      const inactiveRes = await app.request(`/public/tables/${inactiveToken}/viewer-fallback`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ category: "offline" }),
+      });
+      assert.equal(inactiveRes.status, 404);
+      assert.equal(infoLines.length, 0);
+
+      // Invalid body shapes, unknown categories, extra fields (.strict()), and oversized payloads -> 400
+      for (const badBody of [
+        "{",
+        JSON.stringify({}),
+        JSON.stringify({ category: "sql_error_leak" }),
+        JSON.stringify({ category: "offline", restaurantId: "spoofed-tenant" }),
+        JSON.stringify({ category: "offline", note: "x".repeat(300) }),
+      ]) {
+        const badRes = await app.request(`/public/tables/${activeToken}/viewer-fallback`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: badBody,
+        });
+        assert.equal(badRes.status, 400);
+        assert.deepEqual(await badRes.json(), { error: "invalid_request" });
+      }
+      assert.equal(infoLines.length, 0);
+
+      // Valid fallback events increment aggregated counter and never leak token, IP, or User-Agent
+      const firstOk = await app.request(`/public/tables/${activeToken}/viewer-fallback`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "SensitiveMobileUA/18.0",
+          "X-Forwarded-For": "203.0.113.42",
+        },
+        body: JSON.stringify({ category: "out_of_memory" }),
+      });
+      assert.equal(firstOk.status, 204);
+      assert.equal(firstOk.headers.get("cache-control"), "no-store");
+
+      const secondOk = await app.request(`/public/tables/${activeToken}/viewer-fallback`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "SensitiveMobileUA/18.0",
+          "X-Forwarded-For": "203.0.113.42",
+        },
+        body: JSON.stringify({ category: "out_of_memory" }),
+      });
+      assert.equal(secondOk.status, 204);
+      assert.equal(infoLines.length, 2);
+
+      const firstLogRaw = infoLines[0] ?? "";
+      const secondLogRaw = infoLines[1] ?? "";
+      assert.equal(firstLogRaw.includes(activeToken), false);
+      assert.equal(firstLogRaw.includes("203.0.113.42"), false);
+      assert.equal(firstLogRaw.includes("SensitiveMobileUA"), false);
+      assert.deepEqual(JSON.parse(firstLogRaw), {
+        event: "public_menu.viewer_fallback",
+        restaurantId: RESTAURANT_ID,
+        category: "out_of_memory",
+        count: 1,
+      });
+      assert.deepEqual(JSON.parse(secondLogRaw), {
+        event: "public_menu.viewer_fallback",
+        restaurantId: RESTAURANT_ID,
+        category: "out_of_memory",
+        count: 2,
+      });
+
+      // Rate limit kicks in after 30 schema-valid requests per minute from the same client (1 inactive + 2 above + 27 below = 30)
+      for (let i = 3; i < 30; i += 1) {
+        const res = await app.request(`/public/tables/${activeToken}/viewer-fallback`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ category: "offline" }),
+        });
+        assert.equal(res.status, 204);
+      }
+      const limitedRes = await app.request(`/public/tables/${activeToken}/viewer-fallback`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ category: "offline" }),
+      });
+      assert.equal(limitedRes.status, 429);
+      assert.equal(limitedRes.headers.get("retry-after"), "60");
+      assert.deepEqual(await limitedRes.json(), { error: "try_again_later" });
+    } finally {
+      console.info = originalInfo;
+    }
+  });
 });

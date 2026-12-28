@@ -3,13 +3,17 @@ import type { MiddlewareHandler } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { dishInputSchema, dishListQuerySchema } from "@cardapio/contracts";
 import type { DishUseCases } from "../application/dishes.js";
-import type { Dish, DishConflictError } from "../domain/dish.js";
+import type { Dish, DishConflictError, DishCoverRequiredError } from "../domain/dish.js";
 import type { AppEnvironment } from "../../../shared/http/http-guards.js";
 import { parseUuidParam } from "../../../shared/http/parse-params.js";
 
 export const DISH_ERROR_STATUS = {
   dish_conflict: 409,
-} as const satisfies Record<DishConflictError["code"], ContentfulStatusCode>;
+  cover_image_required: 422,
+} as const satisfies Record<
+  DishConflictError["code"] | DishCoverRequiredError["code"],
+  ContentfulStatusCode
+>;
 
 export function toDishDto(dish: Dish) {
   return {

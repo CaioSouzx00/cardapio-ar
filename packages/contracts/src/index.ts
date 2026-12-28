@@ -7,3 +7,4 @@ export * from "./capture-protocol.js";
 export * from "./capture-dto.js";
 export * from "./capture-job/index.js";
 export * from "./model-artifact.js";
+export * from "./viewer-fallback.js";

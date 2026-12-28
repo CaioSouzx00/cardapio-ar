@@ -1,17 +1,33 @@
 import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
-import { tableActiveInputSchema, tableInputSchema } from "@cardapio/contracts";
-import type { AppEnvironment } from "../../../shared/http/http-guards.js";
+import type { HttpBindings } from "@hono/node-server";
+import {
+  tableActiveInputSchema,
+  tableInputSchema,
+  viewerFallbackEventInputSchema,
+} from "@cardapio/contracts";
+import {
+  createFixedWindowRateLimiter,
+  parseJsonSafely,
+  type AppEnvironment,
+} from "../../../shared/http/http-guards.js";
 import { parseUuidParam } from "../../../shared/http/parse-params.js";
 import type { TableUseCases } from "../application/tables.js";
-import type { DiningTable } from "../domain/table.js";
+import { PUBLIC_TOKEN_PATTERN, type DiningTable } from "../domain/table.js";
+
+const FALLBACK_RATE_WINDOW_MS = 60_000;
+const FALLBACK_MAX_PER_CLIENT = 30;
+const FALLBACK_MAX_PER_TABLE = 60;
+const FALLBACK_MAX_BODY_BYTES = 256;
 
 export function createTableRoutes(
   tables: TableUseCases,
   publicAppOrigin: string,
   requireSession: MiddlewareHandler<AppEnvironment>,
+  options?: { trustProxy?: boolean },
 ) {
   const publicBase = publicAppOrigin.replace(/\/$/, "");
+  const fallbackLimiter = createFixedWindowRateLimiter({ windowMs: FALLBACK_RATE_WINDOW_MS });
   const toTableDto = (t: DiningTable) => ({
     id: t.id,
     name: t.name,
@@ -35,6 +51,42 @@ export function createTableRoutes(
         return c.body(null, 304);
       }
       return c.json(resolved.payload);
+    })
+    .post("/public/tables/:token/viewer-fallback", async (c) => {
+      c.header("Cache-Control", "no-store");
+      const token = c.req.param("token");
+      if (!token || !PUBLIC_TOKEN_PATTERN.test(token)) {
+        return c.json({ error: "menu_unavailable" }, 404);
+      }
+
+      const rawText = await c.req.text();
+      if (rawText.length > FALLBACK_MAX_BODY_BYTES) {
+        return c.json({ error: "invalid_request" }, 400);
+      }
+      const rawBody = await parseJsonSafely(rawText);
+      const parsed = viewerFallbackEventInputSchema.safeParse(rawBody);
+      if (!parsed.success) {
+        return c.json({ error: "invalid_request" }, 400);
+      }
+
+      const incoming = (c.env as Partial<HttpBindings> | undefined)?.incoming;
+      const remoteAddress = options?.trustProxy
+        ? c.req.header("x-forwarded-for")?.split(",")[0]?.trim()
+        : incoming?.socket?.remoteAddress;
+      const clientAddress = remoteAddress || "unknown";
+      const now = Date.now();
+      if (!fallbackLimiter.consume(`client:${clientAddress}`, FALLBACK_MAX_PER_CLIENT, now)) {
+        return c.json({ error: "try_again_later" }, 429, { "Retry-After": "60" });
+      }
+
+      const table = await tables.resolvePublicTable(token);
+      if (!table) return c.json({ error: "menu_unavailable" }, 404);
+      if (!fallbackLimiter.consume(`token:${token}`, FALLBACK_MAX_PER_TABLE, now)) {
+        return c.json({ error: "try_again_later" }, 429, { "Retry-After": "60" });
+      }
+
+      tables.recordViewerFallback(table.restaurantId, parsed.data.category);
+      return c.body(null, 204);
     })
     .get("/public/tables/:token/models/:artifactId", async (c) => {
       const token = c.req.param("token");

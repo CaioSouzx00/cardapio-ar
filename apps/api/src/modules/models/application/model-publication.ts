@@ -66,6 +66,18 @@ export class ModelPublicationUseCases {
         "Only validated GLB models can be published",
       );
     }
+    if (outcome.kind === "cover_image_required") {
+      this.logger.warn("model.publish_blocked_missing_cover", {
+        restaurantId: input.restaurantId,
+        dishId: input.dishId,
+        artifactId: input.artifactId,
+        actorUserId: input.actorUserId,
+      });
+      throw new ModelPublicationDomainError(
+        "cover_image_required",
+        "A valid HTTPS cover image is required before publishing a 3D model",
+      );
+    }
 
     if (outcome.changed) {
       await this.menuCacheInvalidator.invalidateRestaurantMenu(input.restaurantId);

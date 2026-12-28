@@ -52,6 +52,32 @@ export function createLoginRateLimiter() {
   };
 }
 
+export function createFixedWindowRateLimiter(options: { windowMs: number; maxKeys?: number }) {
+  const maxKeys = options.maxKeys ?? RATE_MAX_KEYS;
+  const hits = new Map<string, { count: number; resetAt: number }>();
+
+  function pruneExpired(now: number): void {
+    for (const [candidate, entry] of hits) {
+      if (entry.resetAt <= now) hits.delete(candidate);
+    }
+  }
+
+  return {
+    consume(key: string, maxRequests: number, now: number): boolean {
+      pruneExpired(now);
+      const current = hits.get(key);
+      if (!current || current.resetAt <= now) {
+        if (!current && hits.size >= maxKeys) return false;
+        hits.set(key, { count: 1, resetAt: now + options.windowMs });
+        return true;
+      }
+      if (current.count >= maxRequests) return false;
+      current.count += 1;
+      return true;
+    },
+  };
+}
+
 export async function parseJsonSafely(raw: string): Promise<unknown> {
   try {
     return JSON.parse(raw);

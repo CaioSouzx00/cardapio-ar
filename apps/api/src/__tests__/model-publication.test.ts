@@ -14,7 +14,11 @@ import {
 import { createApp } from "../app.js";
 import { hashPassword } from "../modules/auth/application/password.js";
 import type { CaptureModelArtifact, DishCapture } from "../modules/captures/domain/capture.js";
-import type { Dish, DishRepository } from "../modules/dishes/domain/dish.js";
+import {
+  sanitizePublicCoverImageUrl,
+  type Dish,
+  type DishRepository,
+} from "../modules/dishes/domain/dish.js";
 import type {
   DishModelOverview,
   ModelAuditEntry,
@@ -348,6 +352,10 @@ class InMemoryModelTestStore implements ModelPublicationRepository {
         return { kind: "not_validated", validationReport: target.validationReport };
       }
 
+      if (sanitizePublicCoverImageUrl(dish.coverImageUrl) === null) {
+        return { kind: "cover_image_required" };
+      }
+
       if (dish.publishedModelArtifactId === target.id) {
         return {
           kind: "published",
@@ -567,7 +575,18 @@ class InMemoryModelTestStore implements ModelPublicationRepository {
       create: async () => {
         throw new Error("unused");
       },
-      update: async () => null,
+      update: async (restaurantId: string, id: string, input) => {
+        const existing = this.dishes.get(id);
+        if (!existing || existing.restaurantId !== restaurantId) return null;
+        const updated: Dish = {
+          ...existing,
+          ...input,
+          updatedAt: new Date(),
+        };
+        this.dishes.set(id, updated);
+        this.menuVersions.set(restaurantId, (this.menuVersions.get(restaurantId) ?? 1) + 1);
+        return updated;
+      },
       deactivate: async () => "not_found" as const,
     };
   }
@@ -1159,5 +1178,73 @@ describe("3D model QA review, immutable publishing, rollback, cache invalidation
       body: JSON.stringify({ reason: "Ainda ruim", nextAction: "reprocess" }),
     });
     assert.equal(busyReject.status, 409);
+  });
+
+  it("requires a valid public HTTPS cover image to publish or retain a published 3D model", async () => {
+    const { app, store, v1 } = await seedSubmittedCaptureWithArtifacts();
+    const cookieA = await loginTestUser(app, "a@example.test");
+    const dishRecord = store.dishes.get(DISH_A);
+    assert.ok(dishRecord);
+
+    for (const invalidCover of [
+      null,
+      "http://cdn.example.com/inseguro.jpg",
+      "https://localhost/interno.jpg",
+    ]) {
+      dishRecord.coverImageUrl = invalidCover;
+      const blockedPublish = await app.request(`/admin/dishes/${DISH_A}/models/${v1.id}/publish`, {
+        method: "POST",
+        headers: { Origin: TEST_ORIGIN, Cookie: cookieA },
+      });
+      assert.equal(blockedPublish.status, 422);
+      assert.deepEqual(await blockedPublish.json(), { error: "cover_image_required" });
+      assert.equal(dishRecord.publishedModelArtifactId, null);
+    }
+    assert.equal(store.auditLogs.length, 0);
+
+    dishRecord.coverImageUrl = "https://cdn.example.com/risoto.jpg";
+    const allowedPublish = await app.request(`/admin/dishes/${DISH_A}/models/${v1.id}/publish`, {
+      method: "POST",
+      headers: { Origin: TEST_ORIGIN, Cookie: cookieA },
+    });
+    assert.equal(allowedPublish.status, 200);
+    assert.equal(dishRecord.publishedModelArtifactId, v1.id);
+
+    // Removing coverImageUrl while a 3D model is published must be blocked with 422
+    const blockedRemoveCover = await app.request(`/admin/dishes/${DISH_A}`, {
+      method: "PUT",
+      headers: { Origin: TEST_ORIGIN, Cookie: cookieA, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: dishRecord.name,
+        description: dishRecord.description,
+        priceCents: dishRecord.priceCents,
+        category: dishRecord.category,
+        coverImageUrl: null,
+      }),
+    });
+    assert.equal(blockedRemoveCover.status, 422);
+    assert.deepEqual(await blockedRemoveCover.json(), { error: "cover_image_required" });
+    assert.equal(store.dishes.get(DISH_A)?.coverImageUrl, "https://cdn.example.com/risoto.jpg");
+
+    // After unpublishing the 3D model, editing coverImageUrl to null is permitted again
+    const unpub = await app.request(`/admin/dishes/${DISH_A}/models/unpublish`, {
+      method: "POST",
+      headers: { Origin: TEST_ORIGIN, Cookie: cookieA },
+    });
+    assert.equal(unpub.status, 200);
+
+    const allowedClearCover = await app.request(`/admin/dishes/${DISH_A}`, {
+      method: "PUT",
+      headers: { Origin: TEST_ORIGIN, Cookie: cookieA, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: dishRecord.name,
+        description: dishRecord.description,
+        priceCents: dishRecord.priceCents,
+        category: dishRecord.category,
+        coverImageUrl: null,
+      }),
+    });
+    assert.equal(allowedClearCover.status, 200);
+    assert.equal(store.dishes.get(DISH_A)?.coverImageUrl, null);
   });
 });

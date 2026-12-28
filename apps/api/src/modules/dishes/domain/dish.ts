@@ -28,6 +28,40 @@ export class DishConflictError extends DomainError {
   }
 }
 
+export class DishCoverRequiredError extends DomainError {
+  declare readonly code: "cover_image_required";
+
+  constructor() {
+    super(
+      "cover_image_required",
+      "A valid HTTPS cover image is required while a 3D model is published",
+    );
+  }
+}
+
+export function sanitizePublicCoverImageUrl(value: string | null): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    const hostname = url.hostname.toLowerCase();
+    if (
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      hostname === "localhost" ||
+      hostname.endsWith(".local") ||
+      hostname === "127.0.0.1" ||
+      hostname === "::1" ||
+      hostname === "[::1]"
+    ) {
+      return null;
+    }
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
 export function normalizeDishInput(input: DishInput): DishInput {
   const name = input.name.normalize("NFC").trim();
   const description = input.description.normalize("NFC").trim();

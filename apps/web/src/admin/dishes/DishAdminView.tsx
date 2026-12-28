@@ -347,6 +347,7 @@ export function DishAdminView({
                       <ModelReviewPanel
                         dishId={dish.id}
                         dishName={dish.name}
+                        hasCoverImage={Boolean(dish.coverImageUrl)}
                         overview={modelOverviews[dish.id] ?? null}
                         loading={loadingReviewDishId === dish.id}
                         busy={modelActionBusyDishId === dish.id}

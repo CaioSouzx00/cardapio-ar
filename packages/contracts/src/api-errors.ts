@@ -24,6 +24,7 @@ export const apiErrorCodes = [
   "slot_mismatch",
   "dish_or_model_not_found",
   "model_not_validated",
+  "cover_image_required",
 ] as const;
 
 export const apiErrorCodeSchema = z.enum(apiErrorCodes);
