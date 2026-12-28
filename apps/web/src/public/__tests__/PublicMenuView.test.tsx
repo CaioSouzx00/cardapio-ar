@@ -220,6 +220,91 @@ describe("PublicMenuView 2D primary fallback, zoom dialog, and aggregated failur
     expect(screen.getByText("Prato Apenas 2D")).toBeTruthy();
   });
 
+  it("switches the single mounted viewer between dishes and records selection-to-visible time", async () => {
+    const dishes = makeSampleDishes();
+    const firstModel = dishes[0]?.publishedModel;
+    const secondDish = dishes[1];
+    if (!firstModel || !secondDish) throw new Error("sample dishes are incomplete");
+    dishes[1] = {
+      ...secondDish,
+      publishedModel: {
+        ...firstModel,
+        artifactId: "99999999-9999-4999-8999-000000000002",
+        url: `/api/public/tables/${TOKEN}/models/99999999-9999-4999-8999-000000000002`,
+      },
+    };
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({ restaurantName: "Restaurante Piloto", tableName: "04", dishes }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    render(<PublicMenuView token={TOKEN} />);
+    await screen.findByText("Prato com 3D");
+    fireEvent.click(screen.getAllByRole("button", { name: "Ver na mesa" })[0]!);
+    const viewer = await waitFor(() => {
+      const element = document.querySelector("model-viewer");
+      if (!element) throw new Error("model-viewer was not mounted");
+      return element;
+    });
+    Object.defineProperty(viewer, "canActivateAR", { configurable: true, value: true });
+    viewer.dispatchEvent(new Event("load"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Ver na mesa" }));
+    expect(document.querySelector("model-viewer")).toBe(viewer);
+    expect(viewer.getAttribute("src")).toContain("000000000002");
+    viewer.dispatchEvent(new Event("load"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Ver na mesa" }));
+    expect(document.querySelector("model-viewer")).toBe(viewer);
+    expect(viewer.getAttribute("src")).toContain("99999999-9999-4999-8999-000000000001");
+    viewer.dispatchEvent(new Event("load"));
+
+    const metrics = performance.getEntriesByName("public-menu.selection-to-visible");
+    expect(metrics).toHaveLength(1);
+    expect(metrics[0]?.duration).toBeGreaterThanOrEqual(0);
+  });
+
+  it("prefetches only the dish under pointer or keyboard intent and replaces the previous candidate", async () => {
+    const dishes = makeSampleDishes();
+    const firstModel = dishes[0]?.publishedModel;
+    const secondDish = dishes[1];
+    if (!firstModel || !secondDish) throw new Error("sample dishes are incomplete");
+    dishes[1] = {
+      ...secondDish,
+      publishedModel: {
+        ...firstModel,
+        artifactId: "99999999-9999-4999-8999-000000000002",
+        url: `/api/public/tables/${TOKEN}/models/99999999-9999-4999-8999-000000000002`,
+      },
+    };
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({ restaurantName: "Restaurante Piloto", tableName: "04", dishes }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        },
+      ),
+    );
+
+    render(<PublicMenuView token={TOKEN} />);
+    await screen.findByText("Prato com 3D");
+    expect(document.head.querySelectorAll('link[data-dish-prefetch="true"]')).toHaveLength(0);
+
+    const dishButtons = screen.getAllByRole("button", { name: "Ver na mesa" });
+    fireEvent.pointerEnter(dishButtons[0]!);
+    expect(document.head.querySelectorAll('link[data-dish-prefetch="true"]')).toHaveLength(2);
+    fireEvent.focus(dishButtons[1]!);
+    const hints = [
+      ...document.head.querySelectorAll<HTMLLinkElement>('link[data-dish-prefetch="true"]'),
+    ];
+    expect(hints).toHaveLength(2);
+    expect(hints.some((hint) => hint.href.includes("000000000002"))).toBe(true);
+    expect(hints.some((hint) => hint.href.endsWith("/apenas-2d.jpg"))).toBe(true);
+  });
+
   it.each([
     ["Safari iOS", SAFARI_IOS_UA],
     ["Chrome Android", CHROME_ANDROID_UA],
