@@ -6,6 +6,8 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from opentelemetry import trace
+
 from .. import PIPELINE_VERSION
 from ..domain.errors import (
     PipelineError,
@@ -63,6 +65,7 @@ class PhotogrammetryPipeline:
         overall_start = time.monotonic()
         deadline = overall_start + float(config.timeout_seconds)
         stage_durations: dict[str, int] = {}
+        tracer = trace.get_tracer("cardapio-photogrammetry-worker")
         current_stage = "ingest"
         tool_versions: dict[str, str] = dict(self._engine.tool_versions())
         engine_version = self._engine.engine_version()
@@ -106,17 +109,18 @@ class PhotogrammetryPipeline:
                             progressPercent=int(round((completed / total) * 100)),
                         )
 
-                try:
-                    staged_photos = self._storage_client.fetch_to_workspace(
-                        manifest.photos,
-                        photos_dir,
-                        on_progress=_on_ingest_progress,
-                    )
-                except TypeError:
-                    staged_photos = self._storage_client.fetch_to_workspace(
-                        manifest.photos,
-                        photos_dir,
-                    )
+                with tracer.start_as_current_span("photogrammetry.storage.read"):
+                    try:
+                        staged_photos = self._storage_client.fetch_to_workspace(
+                            manifest.photos,
+                            photos_dir,
+                            on_progress=_on_ingest_progress,
+                        )
+                    except TypeError:
+                        staged_photos = self._storage_client.fetch_to_workspace(
+                            manifest.photos,
+                            photos_dir,
+                        )
                 stage_durations["ingest"] = _elapsed_ms(stage_start)
 
                 # Stage 2: photogrammetry reconstruction
@@ -128,7 +132,8 @@ class PhotogrammetryPipeline:
                     progressPercent=None,
                 )
                 stage_start = time.monotonic()
-                raw_mesh = self._engine.reconstruct(staged_photos, work_dir, config, deadline)
+                with tracer.start_as_current_span("photogrammetry.reconstruct"):
+                    raw_mesh = self._engine.reconstruct(staged_photos, work_dir, config, deadline)
                 engine_version = raw_mesh.engine_version
                 tool_versions.update(raw_mesh.tool_versions)
                 stage_durations["photogrammetry"] = _elapsed_ms(stage_start)
@@ -142,15 +147,16 @@ class PhotogrammetryPipeline:
                     progressPercent=None,
                 )
                 stage_start = time.monotonic()
-                processed = self._mesh_optimizer.optimize_to_glb(
-                    raw_mesh,
-                    staged_photos,
-                    work_dir,
-                    config,
-                    max_texture_size_px=config.max_texture_size_px,
-                    target_triangles=config.target_triangles,
-                    deadline_monotonic=deadline,
-                )
+                with tracer.start_as_current_span("photogrammetry.mesh_optimize"):
+                    processed = self._mesh_optimizer.optimize_to_glb(
+                        raw_mesh,
+                        staged_photos,
+                        work_dir,
+                        config,
+                        max_texture_size_px=config.max_texture_size_px,
+                        target_triangles=config.target_triangles,
+                        deadline_monotonic=deadline,
+                    )
                 tool_versions.update(processed.tool_versions)
                 stage_durations["mesh_optimize"] = _elapsed_ms(stage_start)
 
@@ -163,14 +169,15 @@ class PhotogrammetryPipeline:
                 )
                 stage_start = time.monotonic()
                 final_glb = work_dir / "final_mobile.glb"
-                compression, validation, post_tools = self._post_processor.compress_and_validate(
-                    processed.glb_path,
-                    final_glb,
-                    processed.dimensions,
-                    config,
-                    max_texture_size_px=config.max_texture_size_px,
-                    deadline_monotonic=deadline,
-                )
+                with tracer.start_as_current_span("photogrammetry.compress_export"):
+                    compression, validation, post_tools = self._post_processor.compress_and_validate(
+                        processed.glb_path,
+                        final_glb,
+                        processed.dimensions,
+                        config,
+                        max_texture_size_px=config.max_texture_size_px,
+                        deadline_monotonic=deadline,
+                    )
                 tool_versions.update(post_tools)
                 byte_size = int(final_glb.stat().st_size) if final_glb.is_file() else 0
 
@@ -186,24 +193,26 @@ class PhotogrammetryPipeline:
                         reducedTexturePx=reduced_tex,
                         reducedTriangles=reduced_tris,
                     )
-                    processed = self._mesh_optimizer.optimize_to_glb(
-                        raw_mesh,
-                        staged_photos,
-                        work_dir,
-                        config,
-                        max_texture_size_px=reduced_tex,
-                        target_triangles=reduced_tris,
-                        deadline_monotonic=deadline,
-                    )
+                    with tracer.start_as_current_span("photogrammetry.mesh_refinement"):
+                        processed = self._mesh_optimizer.optimize_to_glb(
+                            raw_mesh,
+                            staged_photos,
+                            work_dir,
+                            config,
+                            max_texture_size_px=reduced_tex,
+                            target_triangles=reduced_tris,
+                            deadline_monotonic=deadline,
+                        )
                     final_glb_v2 = work_dir / "final_mobile_v2.glb"
-                    compression, validation, post_tools = self._post_processor.compress_and_validate(
-                        processed.glb_path,
-                        final_glb_v2,
-                        processed.dimensions,
-                        config,
-                        max_texture_size_px=reduced_tex,
-                        deadline_monotonic=deadline,
-                    )
+                    with tracer.start_as_current_span("photogrammetry.compress_export_refinement"):
+                        compression, validation, post_tools = self._post_processor.compress_and_validate(
+                            processed.glb_path,
+                            final_glb_v2,
+                            processed.dimensions,
+                            config,
+                            max_texture_size_px=reduced_tex,
+                            deadline_monotonic=deadline,
+                        )
                     tool_versions.update(post_tools)
                     final_glb = final_glb_v2
                     byte_size = int(final_glb.stat().st_size) if final_glb.is_file() else 0
@@ -279,10 +288,11 @@ class PhotogrammetryPipeline:
                 )
                 stage_start = time.monotonic()
                 check_deadline(deadline, current_stage)
-                sha256_hex, stored_bytes = self._artifact_store.store_immutable(
-                    final_glb,
-                    manifest.artifact_output_path,
-                )
+                with tracer.start_as_current_span("photogrammetry.storage.write"):
+                    sha256_hex, stored_bytes = self._artifact_store.store_immutable(
+                        final_glb,
+                        manifest.artifact_output_path,
+                    )
                 if stored_bytes != byte_size:
                     raise ValidationFailedError(
                         "artifact_size_mismatch",

@@ -4,6 +4,7 @@ import {
   createViewerFailure,
   type ViewerFailureInfo,
 } from "../shared/components/model-viewer-failure";
+import { recordMediaResource } from "../shared/telemetry";
 
 type ModelViewerElement = HTMLElement & {
   activateAR: () => void;
@@ -61,6 +62,7 @@ export function PublicDishViewer({
     const handleLoad = () => {
       setModelReady(true);
       setExperienceState(viewer.canActivateAR ? "available" : "unavailable");
+      recordMediaResource(modelUrl, "glb");
       onVisibleRef.current(Math.max(0, performance.now() - selectionStartedAtRef.current));
     };
     const handleError = () => {
@@ -84,7 +86,7 @@ export function PublicDishViewer({
       viewer.removeEventListener("error", handleError);
       viewer.removeEventListener("ar-status", handleArStatus);
     };
-  }, []);
+  }, [modelUrl]);
 
   function launchAr(): void {
     const viewer = viewerRef.current;

@@ -105,6 +105,7 @@ class InMemoryOutboxRepo implements OutboxRepository {
           aggregateId: event.aggregateId,
           eventType: event.eventType,
           payload: event.payload,
+          ...(event.traceparent ? { traceparent: event.traceparent } : {}),
           attempts: event.attempts,
           maxAttempts: event.maxAttempts,
         });
@@ -359,12 +360,14 @@ describe("worker outbox relay, idempotency, heartbeat, retries, and failure hand
     jobRepo.jobs.set(JOB_ID, makeQueuedJob());
     const outboxRepo = new InMemoryOutboxRepo(jobRepo.jobs);
     const payload = makePayload();
+    const traceparent = "00-11111111111141118111111111111111-2222222222224222-01";
     outboxRepo.events.set(EVENT_ID, {
       id: EVENT_ID,
       restaurantId: RESTAURANT_ID,
       aggregateId: JOB_ID,
       eventType: CAPTURE_OUTBOX_EVENT_TYPE,
       payload,
+      traceparent,
       attempts: 0,
       maxAttempts: 3,
       status: "pending",
@@ -373,9 +376,11 @@ describe("worker outbox relay, idempotency, heartbeat, retries, and failure hand
     });
 
     const queueJobs = new Map<string, CaptureProcessingJobPayload>();
+    let publishedTraceparent: string | null | undefined;
     let failMarkPublishedOnce = true;
     const deduplicatingQueue: CaptureQueuePublisher = {
-      async publishCaptureJob(p) {
+      async publishCaptureJob(p, context) {
+        publishedTraceparent = context;
         if (!queueJobs.has(p.jobId)) queueJobs.set(p.jobId, p);
       },
     };
@@ -399,6 +404,7 @@ describe("worker outbox relay, idempotency, heartbeat, retries, and failure hand
     const first = await relay.relayOnce();
     assert.equal(first.retried, 1);
     assert.equal(queueJobs.size, 1);
+    assert.equal(publishedTraceparent, traceparent);
     assert.equal(outboxRepo.events.get(EVENT_ID)?.status, "pending");
 
     // Second relay attempt redelivers cleanly, deduplicated by jobId, and marks published.

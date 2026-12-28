@@ -22,10 +22,12 @@ import {
   PostgresOutboxRepository,
 } from "./infrastructure/postgres-worker-repositories.js";
 import { createJsonLogger } from "./shared/logging/logger.js";
+import { startWorkerTelemetry } from "./shared/telemetry.js";
 
 dotenv.config({ path: fileURLToPath(new URL("../../../.env", import.meta.url)) });
 
 const config = loadWorkerConfig();
+const telemetry = startWorkerTelemetry(config.telemetryEndpoint);
 const logger = createJsonLogger();
 const workerId = `worker-${process.pid}-${randomUUID().slice(0, 8)}`;
 
@@ -86,6 +88,7 @@ async function shutdown() {
   await worker.close().catch(() => undefined);
   await queuePublisher.close().catch(() => undefined);
   await pool.end().catch(() => undefined);
+  await telemetry.shutdown().catch(() => undefined);
 }
 
 process.once("SIGINT", () => {

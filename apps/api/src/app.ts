@@ -39,6 +39,7 @@ import { createTableRoutes } from "./modules/tables/http/table-routes.js";
 import type { AppEnvironment } from "./shared/http/app-environment.js";
 import { createApiErrorHandler, mergeErrorStatusMaps } from "./shared/http/error-mapper.js";
 import type { Logger } from "./shared/logging/logger.js";
+import { createRequestTelemetry } from "./shared/http/request-telemetry.js";
 
 export type AppDependencies = {
   config: {
@@ -76,6 +77,7 @@ export function createApp(deps: AppDependencies) {
       deps.logger,
     ),
   );
+  app.use("*", createRequestTelemetry());
   app.use("*", compress());
 
   const originGuard = requireSameOriginNoStore(deps.config.publicAppOrigin);

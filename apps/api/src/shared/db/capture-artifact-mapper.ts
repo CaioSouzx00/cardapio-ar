@@ -83,6 +83,7 @@ export type OutboxRow = {
   aggregate_id: string;
   event_type: typeof CAPTURE_OUTBOX_EVENT_TYPE;
   payload: unknown;
+  traceparent: string | null;
   attempts: number;
   max_attempts: number;
 };
@@ -118,7 +119,7 @@ export const MODEL_ARTIFACT_ENRICHED_JOIN = `
 `;
 
 export const OUTBOX_COLUMNS =
-  "id, restaurant_id, aggregate_id, event_type, payload, attempts, max_attempts";
+  "id, restaurant_id, aggregate_id, event_type, payload, traceparent, attempts, max_attempts";
 
 export function mapModelArtifactRow(row: ModelArtifactRow): CaptureModelArtifact {
   const storedReviewStatus = row.stored_review_status ?? null;
@@ -169,6 +170,7 @@ export function mapOutboxRow(row: OutboxRow): CaptureOutboxEvent {
     aggregateId: row.aggregate_id,
     eventType: row.event_type,
     payload: captureProcessingJobPayloadSchema.parse(row.payload),
+    ...(row.traceparent ? { traceparent: row.traceparent } : {}),
     attempts: row.attempts,
     maxAttempts: row.max_attempts,
   };

@@ -75,7 +75,7 @@ export class OutboxRelay {
       }
 
       try {
-        await this.queuePublisher.publishCaptureJob(parsed.data);
+        await this.queuePublisher.publishCaptureJob(parsed.data, event.traceparent);
         await this.outboxRepository.markPublished(event.id);
         summary.published += 1;
         this.logger.info("outbox.published", {

@@ -43,6 +43,17 @@ services:
       retries: 10
       start_period: 5s
 
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.124.0
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ../otel/collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+    ports:
+      - "4317:4317"
+      - "4318:4318"
+      - "9464:9464"
+
 volumes:
   postgres_data:
   redis_data:

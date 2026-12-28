@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { context, metrics, propagation } from "@opentelemetry/api";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -16,6 +17,9 @@ import {
 } from "../../domain/capture-job.js";
 
 const MAX_STDIO_CHARS = 256 * 1024;
+const stageDuration = metrics
+  .getMeter("@cardapio/worker")
+  .createHistogram("capture.photogrammetry.stage.duration", { unit: "ms" });
 
 export function resolveDefaultGlbToolsCommand(workerPackageRoot: string): string[] | null {
   const compiledCli = path.join(workerPackageRoot, "dist", "infrastructure", "glb-tools-cli.js");
@@ -51,8 +55,12 @@ export function runPythonWorkerProcess(input: {
 }): Promise<PythonWorkerOutputManifest> {
   return new Promise((resolve, reject) => {
     const threads = String(input.maxCpuThreads);
+    const traceHeaders: Record<string, string> = {};
+    propagation.inject(context.active(), traceHeaders);
     const env: NodeJS.ProcessEnv = {
       ...input.childBaseEnv,
+      TRACEPARENT: traceHeaders.traceparent,
+      ...(traceHeaders.tracestate ? { TRACESTATE: traceHeaders.tracestate } : {}),
       PYTHONPATH: input.resolvedModuleRoot,
       PYTHONUTF8: "1",
       OMP_NUM_THREADS: threads,
@@ -228,6 +236,9 @@ export function runPythonWorkerProcess(input: {
             ),
           );
           return;
+        }
+        for (const [stage, durationMs] of Object.entries(parsed.data.stageDurationsMs)) {
+          stageDuration.record(durationMs, { stage });
         }
         resolve(parsed.data);
       });

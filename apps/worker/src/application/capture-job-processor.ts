@@ -4,6 +4,7 @@ import {
   captureProcessingStageSchema,
   type CaptureProcessingJobPayload,
 } from "@cardapio/contracts";
+import { metrics, trace, SpanStatusCode } from "@opentelemetry/api";
 import {
   PermanentProcessingError,
   TransientProcessingError,
@@ -13,6 +14,12 @@ import {
 } from "../domain/capture-job.js";
 import { createJsonLogger, type Logger } from "../shared/logging/logger.js";
 import { sanitizeFailureReason } from "./failure-reason.js";
+
+const meter = metrics.getMeter("@cardapio/worker");
+const queueWaitDuration = meter.createHistogram("capture.queue.wait.duration", { unit: "ms" });
+const processingDuration = meter.createHistogram("capture.processing.duration", { unit: "ms" });
+const processingFailures = meter.createCounter("capture.processing.failures");
+const tracer = trace.getTracer("@cardapio/worker");
 
 export type CaptureJobRunnerOptions = {
   workerId: string;
@@ -63,6 +70,7 @@ export class CaptureJobRunner {
     rawPayload: unknown,
     bullmqAttemptsMade = 0,
     externalSignal?: AbortSignal,
+    enqueuedAt?: number,
   ): Promise<JobExecutionOutcome> {
     const parsed = captureProcessingJobPayloadSchema.safeParse(rawPayload);
     if (!parsed.success) {
@@ -73,6 +81,9 @@ export class CaptureJobRunner {
     }
 
     const payload: CaptureProcessingJobPayload = parsed.data;
+    if (enqueuedAt !== undefined && Number.isFinite(enqueuedAt)) {
+      queueWaitDuration.record(Math.max(0, this.now() - enqueuedAt));
+    }
     const claim = await this.jobRepository.claimForExecution({
       jobId: payload.jobId,
       restaurantId: payload.restaurantId,
@@ -169,11 +180,24 @@ export class CaptureJobRunner {
     };
 
     try {
-      const artifact = await this.processor.process({
-        job,
-        photos,
-        signal: attemptAbortController.signal,
-        reportProgress,
+      const processorStartedAt = performance.now();
+      const artifact = await tracer.startActiveSpan("capture.photogrammetry", async (span) => {
+        try {
+          const result = await this.processor.process({
+            job,
+            photos,
+            signal: attemptAbortController.signal,
+            reportProgress,
+          });
+          span.setStatus({ code: SpanStatusCode.OK });
+          return result;
+        } catch (error) {
+          span.recordException(error instanceof Error ? error : new Error("processing_failed"));
+          span.setStatus({ code: SpanStatusCode.ERROR });
+          throw error;
+        } finally {
+          processingDuration.record(Math.max(0, performance.now() - processorStartedAt));
+        }
       });
 
       assertValidCaptureJobTransition(job.status, "succeeded");
@@ -216,6 +240,7 @@ export class CaptureJobRunner {
       const failureReason = timedOut
         ? "O processamento excedeu o tempo limite configurado."
         : sanitizeFailureReason(error, "Falha durante o processamento da captura.");
+      processingFailures.add(1, { failure_code: failureCode });
 
       const attemptsExhausted =
         job.attemptCount >= job.maxAttempts || bullmqAttemptsMade + 1 >= job.maxAttempts;

@@ -17,6 +17,7 @@ export type PendingOutboxEvent = {
   aggregateId: string;
   eventType: typeof CAPTURE_OUTBOX_EVENT_TYPE;
   payload: CaptureProcessingJobPayload;
+  traceparent?: string | null;
   attempts: number;
   maxAttempts: number;
 };
@@ -146,7 +147,10 @@ export interface CaptureJobRepository {
 }
 
 export interface CaptureQueuePublisher {
-  publishCaptureJob(payload: CaptureProcessingJobPayload): Promise<void>;
+  publishCaptureJob(
+    payload: CaptureProcessingJobPayload,
+    traceparent?: string | null,
+  ): Promise<void>;
 }
 
 export interface CapturePhotoReader {

@@ -51,6 +51,7 @@ const workerEnvSchema = z.object({
   WORKER_SIMULATED_STAGE_MS: z.string().optional(),
   WORKER_PG_POOL_MAX: z.string().optional(),
   WORKER_PROCESSOR_MODE: z.string().optional(),
+  OTEL_EXPORTER_OTLP_ENDPOINT: z.string().url().optional(),
 });
 
 export type WorkerConfig = Readonly<{
@@ -70,6 +71,7 @@ export type WorkerConfig = Readonly<{
   jobTimeoutMs: number;
   simulatedStageMs: number;
   workerPoolMax: number;
+  telemetryEndpoint: string;
   processorMode: string;
   allowTestFixture: boolean;
   childBaseEnv: Readonly<Record<string, string>>;
@@ -139,6 +141,9 @@ export function buildSanitizedChildEnv(
   }
   if (env.TOKTX_PATH) childEnv.TOKTX_PATH = env.TOKTX_PATH;
   if (env.KTX_CLI_PATH) childEnv.KTX_CLI_PATH = env.KTX_CLI_PATH;
+  if (env.OTEL_EXPORTER_OTLP_ENDPOINT) {
+    childEnv.OTEL_EXPORTER_OTLP_ENDPOINT = env.OTEL_EXPORTER_OTLP_ENDPOINT;
+  }
   return Object.freeze(childEnv);
 }
 
@@ -234,6 +239,7 @@ export function parseWorkerConfig(
     jobTimeoutMs,
     simulatedStageMs,
     workerPoolMax: boundedIntEnv(raw.WORKER_PG_POOL_MAX, 3, 1, 10),
+    telemetryEndpoint: raw.OTEL_EXPORTER_OTLP_ENDPOINT ?? "http://localhost:4318",
     processorMode: raw.WORKER_PROCESSOR_MODE?.trim() || "photogrammetry",
     allowTestFixture: raw.PHOTOGRAMMETRY_ALLOW_TEST_FIXTURE === "1",
     childBaseEnv: buildSanitizedChildEnv(env, paths?.platform),

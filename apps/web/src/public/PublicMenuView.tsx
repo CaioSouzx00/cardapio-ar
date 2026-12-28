@@ -9,6 +9,7 @@ import { DishPhotoZoomModal } from "./DishPhotoZoomModal";
 import { fetchPublicMenu } from "./public-menu-client";
 import { usePublicDishPrefetch } from "./usePublicDishPrefetch";
 import { useViewerFallbackTelemetry } from "./useViewerFallbackTelemetry";
+import { recordMediaResource, recordViewerReady } from "../shared/telemetry";
 
 const PublicDishViewer = React.lazy(() =>
   import("./PublicDishViewer").then((module) => ({ default: module.PublicDishViewer })),
@@ -71,6 +72,9 @@ function DishCover({
       loading={eager ? "eager" : "lazy"}
       fetchPriority={eager ? "high" : "auto"}
       decoding="async"
+      onLoad={() => {
+        if (src) recordMediaResource(src, "image");
+      }}
       onError={() => setFailed(true)}
     />
   );
@@ -115,6 +119,7 @@ export function PublicMenuView({ token }: { token: string }) {
     const metricName = "public-menu.selection-to-visible";
     performance.clearMeasures(metricName);
     performance.measure(metricName, { duration: Math.max(0, durationMs) });
+    recordViewerReady(durationMs);
   }, []);
 
   React.useEffect(() => {

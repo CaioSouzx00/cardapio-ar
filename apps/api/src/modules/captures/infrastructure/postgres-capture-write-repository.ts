@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from "pg";
+import { context, propagation, trace } from "@opentelemetry/api";
 import {
   assertValidCaptureJobTransition,
   CAPTURE_JOB_DEFAULT_MAX_ATTEMPTS,
@@ -37,6 +38,13 @@ import {
 
 export class PostgresCaptureWriteRepository implements CaptureWriteRepository {
   constructor(private readonly pool: Pool) {}
+
+  private currentTraceparent(): string | null {
+    if (!trace.getSpan(context.active())) return null;
+    const carrier: Record<string, string> = {};
+    propagation.inject(context.active(), carrier);
+    return carrier.traceparent ?? null;
+  }
 
   private async lockCaptureForUpdate(
     client: PoolClient,
@@ -90,8 +98,8 @@ export class PostgresCaptureWriteRepository implements CaptureWriteRepository {
 
     await client.query(
       `INSERT INTO capture_outbox_events (
-         restaurant_id, aggregate_type, aggregate_id, event_type, payload, status, max_attempts
-       ) VALUES ($1, 'capture_processing_job', $2, $3, $4::jsonb, 'pending', $5)
+         restaurant_id, aggregate_type, aggregate_id, event_type, payload, status, max_attempts, traceparent
+       ) VALUES ($1, 'capture_processing_job', $2, $3, $4::jsonb, 'pending', $5, $6)
        ON CONFLICT (aggregate_id, event_type) DO NOTHING`,
       [
         captureRow.restaurant_id,
@@ -99,6 +107,7 @@ export class PostgresCaptureWriteRepository implements CaptureWriteRepository {
         CAPTURE_OUTBOX_EVENT_TYPE,
         JSON.stringify(payload),
         CAPTURE_OUTBOX_DEFAULT_MAX_ATTEMPTS,
+        this.currentTraceparent(),
       ],
     );
 
@@ -371,10 +380,11 @@ export class PostgresCaptureWriteRepository implements CaptureWriteRepository {
 
       const outboxResult = await client.query<OutboxRow>(
         `INSERT INTO capture_outbox_events (
-           restaurant_id, aggregate_type, aggregate_id, event_type, payload, status, max_attempts
-         ) VALUES ($1, 'capture_processing_job', $2, $3, $4::jsonb, 'pending', $5)
+           restaurant_id, aggregate_type, aggregate_id, event_type, payload, status, max_attempts, traceparent
+         ) VALUES ($1, 'capture_processing_job', $2, $3, $4::jsonb, 'pending', $5, $6)
          ON CONFLICT (aggregate_id, event_type) DO UPDATE SET
            payload = EXCLUDED.payload,
+           traceparent = EXCLUDED.traceparent,
            status = 'pending',
            attempts = 0,
            next_attempt_at = now(),
@@ -388,6 +398,7 @@ export class PostgresCaptureWriteRepository implements CaptureWriteRepository {
           CAPTURE_OUTBOX_EVENT_TYPE,
           JSON.stringify(payload),
           CAPTURE_OUTBOX_DEFAULT_MAX_ATTEMPTS,
+          this.currentTraceparent(),
         ],
       );
 

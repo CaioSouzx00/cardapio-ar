@@ -23,6 +23,7 @@ type OutboxRow = {
   aggregate_id: string;
   event_type: typeof CAPTURE_OUTBOX_EVENT_TYPE;
   payload: unknown;
+  traceparent: string | null;
   attempts: number;
   max_attempts: number;
 };
@@ -76,7 +77,8 @@ export class PostgresOutboxRepository implements OutboxRepository {
              updated_at = now()
          FROM claimed
          WHERE e.id = claimed.id
-         RETURNING e.id, e.restaurant_id, e.aggregate_id, e.event_type, e.payload, e.attempts, e.max_attempts`,
+         RETURNING e.id, e.restaurant_id, e.aggregate_id, e.event_type, e.payload,
+                   e.traceparent, e.attempts, e.max_attempts`,
         [limit, leaseMs],
       );
 
@@ -88,6 +90,7 @@ export class PostgresOutboxRepository implements OutboxRepository {
           aggregateId: row.aggregate_id,
           eventType: row.event_type,
           payload: captureProcessingJobPayloadSchema.parse(row.payload),
+          ...(row.traceparent ? { traceparent: row.traceparent } : {}),
           attempts: row.attempts,
           maxAttempts: row.max_attempts,
         })),
